@@ -79,7 +79,8 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
   const m = maq.maquina;
   let r = item && rascunhoDaProg(item.id);
   if (!r) r = { id: novoId(), prog: item?.id || null, codigo: m.codigo, ciclo: item?.ciclo || hoje().slice(0, 7), dataPrevista: item?.data || null,
-    inicio: Date.now(), rev: REV_ATUAL, secoes: secoesPadrao(m), respostas: {}, plano: [], obs: '', status: 'rascunho' };
+    inicio: Date.now(), rev: REV_ATUAL, secoes: secoesPadrao(m), respostas: {}, plano: [], obs: '', status: 'rascunho', fotosMaq: { antes: [], depois: [] } };
+  if (!r.fotosMaq) r.fotosMaq = { antes: [], depois: [] };
   const SECOES = formulario(r.rev).secoes, ORDEM_SECOES = secoesPreenchiveis(r.rev);
   const salvar = () => salvarRegistro(r);
   const [a, mm] = r.ciclo.split('-');
@@ -106,6 +107,7 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
         <div><span>Tempo até agora</span><b data-tempo>${duracao(Date.now() - r.inicio)}</b></div>
       </div>
     </section>
+    <section class="bloco fotos-maq" data-fm="antes"></section>
     <div class="modo-form"><span>Responder</span><div class="seg-modo" role="radiogroup" aria-label="Jeito de responder">
       <button type="button" role="radio" data-modo="passo">Um item por vez</button><button type="button" role="radio" data-modo="lista">Lista completa</button></div></div>
     <div data-passo></div>
@@ -123,6 +125,7 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
       <p class="nota">Limpeza do tanque de óleo deve ser realizada anualmente.</p>
       <textarea class="campo" rows="3" data-obs placeholder="Algo mais que o gestor precisa saber">${esc(r.obs)}</textarea>
     </section>
+    <section class="bloco fotos-maq" data-fm="depois"></section>
     <section class="bloco">
       <h2>Fechamento</h2>
       ${blocoAssinatura('man', 'Manutentor')}
@@ -157,6 +160,18 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     const faltam = ORDEM_SECOES.filter((k) => !r.secoes.includes(k));
     $('[data-add]').innerHTML = faltam.length ? `<span>Adicionar seção:</span>${faltam.map((k) => `<button type="button" class="chip" data-addsec="${k}">${ic('plus')}${esc(SECOES[k].titulo.split(' · ')[0])}</button>`).join('')}` : '';
     desenharPlano(); progresso(); carregarMiniaturas($('[data-secoes]')); desenharPasso();
+  }
+  // ---------- fotos da máquina: antes de começar e depois de terminar ----------
+  function desenharFotosMaq() {
+    ['antes', 'depois'].forEach((q) => {
+      const box = $(`[data-fm="${q}"]`), ps = r.fotosMaq[q] || [];
+      box.classList.toggle('fm-ok', ps.length > 0);
+      box.innerHTML = `<div class="fm-topo"><span class="fm-tag fm-${q}">${q === 'antes' ? 'ANTES' : 'DEPOIS'}</span><div><h2>Foto da máquina ${q === 'antes' ? 'antes de começar' : 'depois de terminar'}</h2>
+        <p class="sub">${q === 'antes' ? 'Tire do mesmo lugar que vai tirar a do final: as duas aparecem lado a lado no relatório e no balanço do mês.' : 'Mesmo ângulo da foto de antes, com a máquina limpa e montada.'} Obrigatória.</p></div>
+        ${ps.length ? ic('check', 'fm-check') : ''}</div>
+        <div class="nok-fotos">${miniaturas(ps, true)}${botaoFoto(`data-fmfoto="${q}"`, ps.length ? 'Mais uma foto' : 'Tirar foto')}</div>`;
+      carregarMiniaturas(box);
+    });
   }
   // ---------- um item por vez (celular) ----------
   let modo = (() => { try { return localStorage.getItem('prev-modo-form'); } catch { return null; } })() || (matchMedia('(max-width: 760px)').matches ? 'passo' : 'lista');
@@ -244,12 +259,20 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     else if (b.dataset.tirar) { r.secoes = r.secoes.filter((k) => k !== b.dataset.tirar); salvar(); desenharSecoes(); }
     else if (b.hasAttribute('data-addplano')) { r.plano.push({ item: '', acao: '', resp: '', prazo: '' }); desenharPlano(); }
     else if (b.dataset.rmplano) { r.plano.splice(+b.dataset.rmplano, 1); salvar(); desenharPlano(); }
+    else if (b.dataset.rmfoto && b.closest('[data-fm]')) { const q = b.closest('[data-fm]').dataset.fm; r.fotosMaq[q] = r.fotosMaq[q].filter((x) => x !== b.dataset.rmfoto); salvar(); desenharFotosMaq(); }
     else if (b.dataset.rmfoto && li) { const v = r.respostas[li.dataset.k]; v.fotos = (v.fotos || []).filter((x) => x !== b.dataset.rmfoto); salvar(); desenharSecoes(); }
     else if (b.dataset.limpar) pad.limpar();
     else if (b.hasAttribute('data-concluir')) concluir();
   });
   el.addEventListener('change', async (e) => {
-    const t = e.target; if (!t.hasAttribute('data-fotoinput')) return;
+    const t = e.target;
+    if (t.dataset.fmfoto) {
+      const q = t.dataset.fmfoto, lbl = t.closest('label'); lbl.classList.add('enviando');
+      const path = await tirarFoto(t, r.id); lbl.classList.remove('enviando');
+      if (path) { r.fotosMaq[q] = [...(r.fotosMaq[q] || []), path]; salvar(); desenharFotosMaq(); }
+      return;
+    }
+    if (!t.hasAttribute('data-fotoinput')) return;
     const li = t.closest('[data-k]'), k = li.dataset.k, lbl = t.closest('label'); lbl.classList.add('enviando');
     const path = await tirarFoto(t, r.id); lbl.classList.remove('enviando');
     if (!path) return;
@@ -275,11 +298,14 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     if (faltam.length) erros.push(`${faltam.length} ${faltam.length === 1 ? 'item ficou' : 'itens ficaram'} sem resposta.`);
     const semObs = Object.entries(r.respostas).filter(([k, v]) => v.v === 'nok' && r.secoes.includes(k.split('.')[0]) && (!v.obs?.trim() || !v.acao?.trim()));
     if (semObs.length) erros.push('Todo NOK precisa dizer o que foi encontrado e a ação.');
+    const semFm = ['antes', 'depois'].filter((q) => !r.fotosMaq[q]?.length);
+    semFm.forEach((q) => erros.push(`Falta a foto da máquina ${q === 'antes' ? 'ANTES' : 'DEPOIS'} da preventiva.`));
     if (!nome.value.trim()) erros.push('Escreva o nome do manutentor.');
     if (pad.vazio()) erros.push('Falta a assinatura do manutentor.');
     const box = $('[data-erros]');
     if (erros.length) {
       box.hidden = false; box.innerHTML = erros.map((x) => `<p>${ic('alert')}${esc(x)}</p>`).join('');
+      if (!faltam.length && semFm.length) { const alvo = $(`[data-fm="${semFm[0]}"]`); alvo?.scrollIntoView({ behavior: 'smooth', block: 'center' }); alvo?.classList.add('piscar'); setTimeout(() => alvo?.classList.remove('piscar'), 1600); }
       if (faltam.length) { const alvo = el.querySelector(`[data-k="${faltam[0]}"]`); alvo?.scrollIntoView({ behavior: 'smooth', block: 'center' }); alvo?.classList.add('piscar'); setTimeout(() => alvo?.classList.remove('piscar'), 1600); }
       return;
     }
@@ -297,7 +323,7 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     toast('Preventiva assinada. Agora o supervisor assina.');
     aoTerminar?.(r);
   }
-  desenharSecoes();
+  desenharSecoes(); desenharFotosMaq();
 }
 
 // ---------- tela "pronto, procure o supervisor" ----------

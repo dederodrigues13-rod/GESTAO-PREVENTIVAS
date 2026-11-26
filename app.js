@@ -36,10 +36,10 @@ const pill = (st) => `<span class="pill" style="--c:${ST[st].cor}">${ST[st].nome
 // ---------- casca ----------
 const ABAS = [
   ['painel', 'Painel', 'painel'], ['calendario', 'Calendário', 'cal'], ['layout', 'Layout 3D', 'cubo'],
-  ['registros', 'Registros', 'lista'], ['acoes', 'Plano de ação', 'alvo'], ['corretivas', 'Corretivas', 'chave'], ['indicadores', 'Indicadores', 'grafico', true],
+  ['registros', 'Registros', 'lista'], ['acoes', 'Plano de ação', 'alvo'], ['corretivas', 'Corretivas', 'chave'], ['indicadores', 'Indicadores', 'grafico', true], ['balanco', 'Balanço do mês', 'tela', true],
   ['feriados', 'Feriados', 'cal', true], ['avisos', 'Avisos', 'sino', true], ['etiquetas', 'Etiquetas QR', 'qr', true],
 ];
-const TITULOS = { painel: 'Painel', calendario: 'Calendário', layout: 'Layout 3D', registros: 'Registros', acoes: 'Plano de ação', corretivas: 'Corretivas (SM)', indicadores: 'Indicadores', feriados: 'Feriados', avisos: 'Avisos', etiquetas: 'Etiquetas QR' };
+const TITULOS = { painel: 'Painel', calendario: 'Calendário', layout: 'Layout 3D', registros: 'Registros', acoes: 'Plano de ação', corretivas: 'Corretivas (SM)', indicadores: 'Indicadores', balanco: 'Balanço do mês', feriados: 'Feriados', avisos: 'Avisos', etiquetas: 'Etiquetas QR' };
 const menuFixo = () => pref('prev-menu-fixo') === '1';
 // tema: escuro (padrão, chão de fábrica) ou claro (escritório), lembrado no aparelho
 const temaClaro = () => pref('prev-tema') === 'claro';
@@ -541,6 +541,7 @@ function rotear() {
   else if (rota === 'acoes') telaAcoes(el, { perfil });
   else if (rota === 'indicadores' && gestao()) telaIndicadores(el);
   else if (rota === 'avisos' && gestao()) telaAvisos(el);
+  else if (rota === 'balanco' && gestao()) import('./balanco.js').then((m) => m.telaBalanco(el)).catch((e) => { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>Não foi possível abrir o balanço: ${esc(e?.message || e)}</span></p></div>`; });
   else if (rota.startsWith('h-')) telaHistorico(el, rota.slice(2));
   else painel(el);
 }
@@ -582,7 +583,7 @@ window.addEventListener('hashchange', () => { if (rodando) rotear(); });
 // chamados mandados pelo botão de favorito do SM: guarda e abre a tela de Corretivas
 ouvirFavorito(() => { if (location.hash !== '#corretivas') location.hash = 'corretivas'; else if (rodando) rotear(); });
 // telas com campos para digitar não são redesenhadas sozinhas (não perde o que está sendo digitado)
-aoMudar(() => { if (rodando && !/^#(m-|r-|c-|layout|avisos|feriados|corretivas)/.test(location.hash)) { const y = scrollY; rotear(); requestAnimationFrame(() => scrollTo(0, y)); } });
+aoMudar(() => { if (rodando && !/^#(m-|r-|c-|layout|avisos|feriados|corretivas|balanco)/.test(location.hash)) { const y = scrollY; rotear(); requestAnimationFrame(() => scrollTo(0, y)); } });
 aoErro((m) => toast('Não foi gravado: ' + m, 'erro'));
 // atualiza sozinho: ao voltar para a aba e a cada 2 minutos (assinaturas feitas em outro celular)
 const atualizar = () => { if (rodando && document.visibilityState === 'visible') carregar().catch(() => {}); };

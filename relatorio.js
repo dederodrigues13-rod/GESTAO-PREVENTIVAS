@@ -29,7 +29,7 @@ export function qrSvg(texto) {
 export const urlVerificacao = (r) => `${location.origin}/#v-${r.id}`;
 // fotos do relatório: { caminho: url } (carrega antes de montar as folhas)
 export async function carregarFotosRel(r) {
-  const paths = Object.values(r.respostas || {}).flatMap((v) => v.fotos || []);
+  const paths = [...Object.values(r.respostas || {}).flatMap((v) => v.fotos || []), ...(r.fotosMaq?.antes || []), ...(r.fotosMaq?.depois || [])];
   const pares = await Promise.all(paths.map((p) => urlFoto(p).then((u) => [p, u]).catch(() => [p, null])));
   return Object.fromEntries(pares.filter(([, u]) => u));
 }
@@ -57,8 +57,9 @@ export function folhasA4(r, m, fotosUrl = {}) {
   const obs = ['LIMPEZA DO TANQUE DE ÓLEO DEVE SER REALIZADA ANUALMENTE', ...achados, ...(r.obs ? r.obs.split('\n') : [])];
   while (obs.length < 4) obs.push('');
   const pag1 = ORDEM_PAPEL.slice(0, 4), pag2 = ORDEM_PAPEL.slice(4);
-  const fotos = Object.entries(r.respostas).filter(([k]) => r.secoes.includes(k.split('.')[0])).flatMap(([k, v]) => (v.fotos || []).filter((p) => fotosUrl[p])
-    .map((p) => ({ url: fotosUrl[p], leg: `${SECOES[k.split('.')[0]].titulo.split(' · ')[0]} ${+k.split('.')[1] + 1}${v.obs ? ' · ' + v.obs : ''}` })));
+  const fm = (q, rot) => (r.fotosMaq?.[q] || []).filter((p) => fotosUrl[p]).map((p, i, l) => ({ url: fotosUrl[p], leg: `${rot}${l.length > 1 ? ` (${i + 1})` : ''}` }));
+  const fotos = [...fm('antes', 'Máquina ANTES da preventiva'), ...fm('depois', 'Máquina DEPOIS da preventiva'), ...Object.entries(r.respostas).filter(([k]) => r.secoes.includes(k.split('.')[0])).flatMap(([k, v]) => (v.fotos || []).filter((p) => fotosUrl[p])
+    .map((p) => ({ url: fotosUrl[p], leg: `${SECOES[k.split('.')[0]].titulo.split(' · ')[0]} ${+k.split('.')[1] + 1}${v.obs ? ' · ' + v.obs : ''}` })))];
   const grupos = []; for (let i = 0; i < fotos.length; i += 6) grupos.push(fotos.slice(i, i + 6));
   const total = 2 + grupos.length;
   return `
@@ -88,7 +89,7 @@ export function folhasA4(r, m, fotosUrl = {}) {
 }
 
 // ---------- PDF ----------
-const carregar = (src, global) => window[global] ? Promise.resolve(window[global]) : new Promise((ok, erro) => {
+export const carregar = (src, global) => window[global] ? Promise.resolve(window[global]) : new Promise((ok, erro) => {
   const s = document.createElement('script'); s.src = src; s.onload = () => ok(window[global]); s.onerror = () => erro(new Error('não carregou ' + src)); document.head.append(s);
 });
 export async function gerarPDF(r, m) {
@@ -96,7 +97,7 @@ export async function gerarPDF(r, m) {
   return pdfDeHtml(folhasA4(r, m, fotosUrl), { title: `${r.codigo} · Relatório de manutenção preventiva`, subject: 'FR.06.08.002-A' });
 }
 // transforma folhas .a4 (HTML) em PDF A4
-export async function pdfDeHtml(html, props = {}) {
+export async function pdfDeHtml(html, props = {}, { seletor = '.a4', formato = 'a4', orientacao = 'portrait', w = 210, h = 297, escala = 2 } = {}) {
   const [h2c, jspdf] = await Promise.all([
     carregar('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', 'html2canvas'),
     carregar('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'jspdf'),
@@ -105,12 +106,12 @@ export async function pdfDeHtml(html, props = {}) {
   try {
     await Promise.all([...box.querySelectorAll('img')].map((i) => i.complete ? 0 : new Promise((ok) => { i.onload = i.onerror = ok; })));
     try { await document.fonts?.ready; } catch { /* segue */ }
-    const doc = new jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
-    const folhas = [...box.querySelectorAll('.a4')];
+    const doc = new jspdf.jsPDF({ unit: 'mm', format: formato, orientation: orientacao, compress: true });
+    const folhas = [...box.querySelectorAll(seletor)];
     for (let i = 0; i < folhas.length; i++) {
-      const c = await h2c(folhas[i], { scale: 2, backgroundColor: '#ffffff', logging: false });
-      if (i) doc.addPage();
-      doc.addImage(c.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 210, 297);
+      const c = await h2c(folhas[i], { scale: escala, backgroundColor: '#ffffff', logging: false, useCORS: true });
+      if (i) doc.addPage(formato, orientacao);
+      doc.addImage(c.toDataURL('image/jpeg', .9), 'JPEG', 0, 0, w, h);
     }
     doc.setProperties({ creator: 'Gestão de Preventivas · Vetore', ...props });
     return doc.output('blob');

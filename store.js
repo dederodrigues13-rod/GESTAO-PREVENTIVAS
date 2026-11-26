@@ -22,13 +22,13 @@ const erro = (e) => erroOuvintes.forEach((fn) => fn(msgErro(e)));
 const paraLinha = (r) => ({
   id: r.id, prog: r.prog, codigo: r.codigo, ciclo: r.ciclo, data_prevista: r.dataPrevista || null, status: r.status,
   inicio: new Date(r.inicio).toISOString(), fim: r.fim ? new Date(r.fim).toISOString() : null,
-  conteudo: { rev: r.rev || 5, secoes: r.secoes, respostas: r.respostas, plano: r.plano, obs: r.obs, antecipada: !!r.antecipada },
+  conteudo: { rev: r.rev || 5, secoes: r.secoes, respostas: r.respostas, plano: r.plano, obs: r.obs, antecipada: !!r.antecipada, ...(r.fotosMaq ? { fotosMaq: r.fotosMaq } : {}) },
   manutentor: r.manutentor || null, supervisor: r.supervisor || null, gerente: r.gerente || null, pdf_path: r.pdf_path || null,
 });
 const deLinha = (l) => ({
   id: l.id, prog: l.prog, codigo: l.codigo, ciclo: l.ciclo, dataPrevista: l.data_prevista, status: l.status,
   inicio: Date.parse(l.inicio), fim: l.fim ? Date.parse(l.fim) : null,
-  rev: l.conteudo?.rev || 5, selo: l.selo || null, secoes: l.conteudo?.secoes || [], respostas: l.conteudo?.respostas || {}, plano: l.conteudo?.plano || [], obs: l.conteudo?.obs || '', antecipada: !!l.conteudo?.antecipada,
+  rev: l.conteudo?.rev || 5, selo: l.selo || null, secoes: l.conteudo?.secoes || [], respostas: l.conteudo?.respostas || {}, plano: l.conteudo?.plano || [], obs: l.conteudo?.obs || '', antecipada: !!l.conteudo?.antecipada, fotosMaq: l.conteudo?.fotosMaq || null,
   manutentor: l.manutentor, supervisor: l.supervisor, gerente: l.gerente, pdf_path: l.pdf_path,
 });
 
@@ -170,7 +170,7 @@ export async function atualizarAcao(id, patch) {
 }
 
 // ---------- fotos (NOK e evidência) ----------
-export const fotosDoRegistro = (r) => Object.values(r.respostas || {}).flatMap((v) => v.fotos || []);
+export const fotosDoRegistro = (r) => [...Object.values(r.respostas || {}).flatMap((v) => v.fotos || []), ...(r.fotosMaq?.antes || []), ...(r.fotosMaq?.depois || [])];
 export async function enviarFoto(path, blob) {
   const { error } = await sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
   if (error) throw error;
