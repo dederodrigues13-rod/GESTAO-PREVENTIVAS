@@ -4,11 +4,11 @@
 // de ação. Vira apresentação em tela cheia, PDF e PowerPoint editável.
 // =====================================================================
 import { itens, hoje } from './situacao.js';
-import { registros, acoes, corretivas, urlFoto } from './store.js';
+import { registros, acoes, corretivas, urlFoto, paresFotos } from './store.js';
 import { porCodigo, SETORES, MESES, formulario } from './dados.js';
 import { fechado, horasParada, FORNOS_GERAL, SEM_MAQUINA } from './corretivas-regras.js';
 import { pdfDeHtml, salvarArquivo, carregar } from './relatorio.js';
-import { esc, ic, toast, esqueleto, dataBR } from './ui.js';
+import { esc, ic, toast, esqueleto, dataBR, abrirModal } from './ui.js';
 
 const MES_C = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const nomeMes = (k) => `${MESES[+k.slice(5) - 1]} de ${k.slice(0, 4)}`;
@@ -36,7 +36,7 @@ export async function dadosBalanco(k) {
   const feitas = regs.map((r) => ({
     r, codigo: r.codigo, m: porCodigo[r.codigo], setor: porCodigo[r.codigo]?.setor, fim: r.fim, quem: r.manutentor?.nome || '—', dur: r.fim ? r.fim - r.inicio : 0,
     noks: nok(r).map(([key, v]) => `${SEC(r)[key.split('.')[0]].titulo.split(' · ')[0]} ${+key.split('.')[1] + 1}: ${v.obs || 'NOK'}`),
-    status: STATUS_REG[r.status] || r.status, antes: r.fotosMaq?.antes || [], depois: r.fotosMaq?.depois || [],
+    status: STATUS_REG[r.status] || r.status, pares: paresFotos(r).filter((p) => p.a || p.d),
   }));
   const feitasCod = new Set(regs.map((r) => r.codigo));
   const naoFeitas = progs.filter((i) => !i.reg && !feitasCod.has(i.codigo));
@@ -76,10 +76,15 @@ export async function dadosBalanco(k) {
   };
 }
 
-// fotos antes/depois: url de cada foto (a primeira de cada lado)
+// arranjo das fotos no balanço (escolhido pelo gestor, guardado neste aparelho): { registro: [índices na ordem] }
+const chaveArr = (k) => `prev-balanco-fotos-${k}`;
+const lerArranjo = (k) => { try { return JSON.parse(localStorage.getItem(chaveArr(k)) || '{}'); } catch (e) { return {}; } };
+const gravarArranjo = (k, a) => { try { localStorage.setItem(chaveArr(k), JSON.stringify(a)); } catch (e) { /* ok */ } };
+export const paresNoBalanco = (f, arr = {}) => (arr[f.r.id] ? arr[f.r.id].map((i) => f.pares[i]).filter(Boolean) : f.pares);
+// fotos antes/depois: url de cada foto
 async function carregarFotos(d) {
   const out = {};
-  await Promise.all(d.feitas.flatMap((f) => [f.antes[0], f.depois[0]]).filter(Boolean).map((p) => urlFoto(p).then((u) => { out[p] = u; }).catch(() => {})));
+  await Promise.all(d.feitas.flatMap((f) => f.pares.flatMap((p) => [p.a, p.d])).filter(Boolean).map((p) => urlFoto(p).then((u) => { out[p] = u; }).catch(() => {})));
   return out;
 }
 
@@ -91,7 +96,7 @@ const pe = (n, tot) => `<div class="bl-pe"><span>Manutenção Injeção · Balan
 const barrasH = (l, { max = Math.max(1, ...l.map((x) => x.n)), cor = '#2f6fd6', extra = () => '' } = {}) => `<div class="bl-barras">${l.map((x) => `<div class="bl-barra"><span class="bl-barra-n">${esc(x.nome)}</span>
   <i><b style="width:${x.n / max * 100}%;background:${cor}">${x.pl != null && x.pl ? `<em style="width:${x.pl / x.n * 100}%"></em>` : ''}</b></i><strong>${x.n}</strong>${extra(x)}</div>`).join('')}</div>`;
 
-export function slidesHtml(d, fotos = {}) {
+export function slidesHtml(d, fotos = {}, arranjo = {}) {
   const S = [], c = d.corr, ant = MES_C[+mesAnt(d.k).slice(5) - 1];
   const feitasN = d.feitas.length, progN = d.progs.length, cump = pct(d.progs.filter((i) => i.reg || d.feitas.some((f) => f.codigo === i.codigo)).length, progN);
   // 1. capa
@@ -119,15 +124,18 @@ export function slidesHtml(d, fotos = {}) {
         ${g.map((f) => `<tr><td><b>${esc(f.codigo)}</b><small>${esc(f.m?.modelo || '')}</small></td><td>${f.fim ? dataCurta(f.fim) : '–'}</td><td>${esc(f.quem)}</td><td>${minTxt(f.dur)}</td><td>${f.noks.length ? `<span class="bl-nok">${f.noks.length}</span>` : '<span class="bl-zero">0</span>'}</td><td>${esc(f.status)}</td></tr>`).join('')}</tbody></table>`
         : '<p class="bl-vazio">Nenhuma preventiva registrada neste mês.</p>'}</div></div>`);
   }
-  // 4. antes e depois (2 máquinas por slide)
-  const comFoto = d.feitas.filter((f) => f.antes.length || f.depois.length);
-  for (let i = 0; i < comFoto.length; i += 2) {
-    S.push(`<div class="slide">${topo('PREVENTIVAS · ANTES E DEPOIS', comFoto.slice(i, i + 2).map((f) => esc(f.codigo)).join(' e '), d.k)}<div class="bl-corpo bl-ad">
-      ${comFoto.slice(i, i + 2).map((f) => `<div class="bl-ad-maq"><div class="bl-ad-tit"><b>${esc(f.codigo)}</b><span>${esc(f.m?.modelo || '')} · ${f.fim ? dataBR(new Date(f.fim).toISOString().slice(0, 10)) : ''} · ${esc(f.quem)}</span></div>
-        <div class="bl-ad-fotos">${[['antes', 'ANTES'], ['depois', 'DEPOIS']].map(([q, rot]) => { const u = fotos[f[q][0]]; return `<figure class="bl-ad-${q}">${u ? `<img src="${u}" alt="">` : '<div class="bl-semfoto">sem foto</div>'}<figcaption>${rot}</figcaption></figure>`; }).join('')}</div>
-        <p class="bl-ad-nok">${f.noks.length ? `${f.noks.length} NOK: ${esc(f.noks.slice(0, 2).join(' · '))}${f.noks.length > 2 ? '…' : ''}` : 'Nenhum item NOK.'}</p></div>`).join('')}
-    </div></div>`);
-  }
+  // 4. antes e depois: um slide por máquina, até 3 partes por slide (na ordem escolhida)
+  d.feitas.forEach((f) => {
+    const ps = paresNoBalanco(f, arranjo), nS = Math.ceil(ps.length / 3);
+    for (let i = 0; i < ps.length; i += 3) {
+      const g = ps.slice(i, i + 3);
+      S.push(`<div class="slide">${topo('PREVENTIVAS · ANTES E DEPOIS', `${esc(f.codigo)}${nS > 1 ? ` <small>(${i / 3 + 1}/${nS})</small>` : ''}`, d.k)}<div class="bl-corpo bl-ad2">
+        <p class="bl-ad2-info">${esc(f.m?.modelo || '')} · ${f.fim ? dataBR(new Date(f.fim).toISOString().slice(0, 10)) : ''} · ${esc(f.quem)} · <span class="${f.noks.length ? 'bl-ad2-nok' : 'bl-ad2-ok'}">${f.noks.length ? `${f.noks.length} NOK: ${esc(f.noks.slice(0, 2).join(' · '))}${f.noks.length > 2 ? '…' : ''}` : 'nenhum item NOK'}</span></p>
+        <div class="bl-ad2-grade" style="--n:${g.length}">${g.map((p) => `<div class="bl-ad2-par"><b>${esc(p.t || 'Máquina')}</b>
+          ${[['a', 'ANTES'], ['d', 'DEPOIS']].map(([q, rot]) => `<figure class="bl-ad-${q === 'a' ? 'antes' : 'depois'}">${fotos[p[q]] ? `<img src="${fotos[p[q]]}" alt="">` : '<div class="bl-semfoto">sem foto</div>'}<figcaption>${rot}</figcaption></figure>`).join('')}</div>`).join('')}</div>
+      </div></div>`);
+    }
+  });
   // 5. corretivas: resumo com os 3 destaques
   const m1 = c.maqs.find((x) => x.cod !== SEM_MAQUINA) || c.maqs[0], a1 = c.atend[0], s1 = c.sistemas[0];
   S.push(`<div class="slide">${topo('CORRETIVAS · PORTAL SM', 'Resumo do mês', d.k)}<div class="bl-corpo">
@@ -169,7 +177,7 @@ export function slidesHtml(d, fotos = {}) {
 
 // ---------- PowerPoint editável (mesmos números, gráficos nativos) ----------
 async function dataUrl(u) { const b = await (await fetch(u)).blob(); return new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); }
-export async function gerarPptx(d, fotos) {
+export async function gerarPptx(d, fotos, arranjo = {}) {
   const P = await carregar('https://cdn.jsdelivr.net/npm/pptxgenjs@4.0.1/dist/pptxgen.bundle.js', 'PptxGenJS');
   const pp = new P(); pp.layout = 'LAYOUT_WIDE'; pp.author = 'Gestão de Preventivas · Vetore'; pp.title = `Balanço da manutenção · ${Mes(d.k)}`;
   const F = 'Arial', ESC = '121417', AM = 'FFC20E', CINZA = '5B6470', c = d.corr, ant = MES_C[+mesAnt(d.k).slice(5) - 1];
@@ -241,20 +249,25 @@ export async function gerarPptx(d, fotos) {
     s.addTable([cab, ...g.map((f) => [f.codigo, f.m?.modelo || '', f.fim ? dataCurta(f.fim) : '–', f.quem, minTxt(f.dur), { text: String(f.noks.length), options: { color: f.noks.length ? 'D9431F' : '1F9D63', bold: true } }, f.status])],
       { x: 0.5, y: 1.45, w: 12.3, colW: [1.4, 2.2, 1.0, 3.0, 1.2, 0.8, 2.7], fontFace: F, fontSize: 12, border: { type: 'solid', color: 'E3E6EA', pt: 1 }, rowH: 0.38, autoPage: false });
   }
-  // antes e depois
-  const comFoto = d.feitas.filter((f) => f.antes.length || f.depois.length);
-  for (let i = 0; i < comFoto.length; i += 2) {
-    const s = base('PREVENTIVAS · ANTES E DEPOIS', comFoto.slice(i, i + 2).map((f) => f.codigo).join(' e '));
-    for (const [j, f] of comFoto.slice(i, i + 2).entries()) {
-      const x0 = 0.5 + j * 6.25;
-      s.addText([{ text: f.codigo, options: { bold: true, fontSize: 16, color: '111111' } }, { text: `   ${f.m?.modelo || ''} · ${f.fim ? dataCurta(f.fim) : ''} · ${f.quem}`, options: { fontSize: 11, color: CINZA } }], { x: x0, y: 1.3, w: 6, h: 0.4, fontFace: F });
-      for (const [q, rot, k] of [['antes', 'ANTES', 0], ['depois', 'DEPOIS', 1]]) {
-        const x = x0 + k * 3.05, u = fotos[f[q][0]];
-        if (u) s.addImage({ data: await dataUrl(u), x, y: 1.8, w: 2.9, h: 4.2, sizing: { type: 'cover', w: 2.9, h: 4.2 } });
-        else s.addShape(pp.ShapeType.rect, { x, y: 1.8, w: 2.9, h: 4.2, fill: { color: 'EEF0F3' } });
-        s.addText(rot, { x: x + 0.1, y: 1.9, w: 1.1, h: 0.32, fontFace: F, fontSize: 10, bold: true, color: k ? 'FFFFFF' : '111111', fill: { color: k ? '1F9D63' : 'F0A93B' }, align: 'center' });
+  // antes e depois: um slide por máquina, até 3 partes por slide
+  for (const f of d.feitas) {
+    const ps = paresNoBalanco(f, arranjo), nS = Math.ceil(ps.length / 3);
+    for (let i = 0; i < ps.length; i += 3) {
+      const g = ps.slice(i, i + 3), s = base('PREVENTIVAS · ANTES E DEPOIS', `${f.codigo}${nS > 1 ? ` (${i / 3 + 1}/${nS})` : ''}`);
+      s.addText([{ text: `${f.m?.modelo || ''} · ${f.fim ? dataCurta(f.fim) : ''} · ${f.quem} · `, options: { color: CINZA } }, { text: f.noks.length ? `${f.noks.length} NOK: ${f.noks.slice(0, 2).join(' · ')}` : 'nenhum item NOK', options: { color: f.noks.length ? 'B5361A' : '1F9D63', bold: true } }],
+        { x: 0.5, y: 1.25, w: 12.3, h: 0.35, fontFace: F, fontSize: 12 });
+      const W = 12.33 / g.length;
+      for (const [j, p] of g.entries()) {
+        const x = 0.5 + j * W, w = W - 0.25;
+        s.addText(p.t || 'Máquina', { x, y: 1.62, w, h: 0.34, fontFace: F, fontSize: 14, bold: true, color: '111111' });
+        for (const [q, rot, k] of [['a', 'ANTES', 0], ['d', 'DEPOIS', 1]]) {
+          // uma parte só: antes e depois lado a lado; mais partes: antes em cima, depois embaixo
+          const so = g.length === 1, fx = so ? x + k * (w / 2 + 0.08) : x, fw = so ? w / 2 - 0.08 : w, y = so ? 2.0 : 2.0 + k * 2.5, fh = so ? 4.9 : 2.4, u = fotos[p[q]];
+          if (u) s.addImage({ data: await dataUrl(u), x: fx, y, w: fw, h: fh, sizing: { type: 'cover', w: fw, h: fh } });
+          else s.addShape(pp.ShapeType.rect, { x: fx, y, w: fw, h: fh, fill: { color: 'EEF0F3' } });
+          s.addText(rot, { x: fx + 0.08, y: y + 0.08, w: 1.0, h: 0.28, fontFace: F, fontSize: 9, bold: true, color: k ? 'FFFFFF' : '111111', fill: { color: k ? '1F9D63' : 'F0A93B' }, align: 'center' });
+        }
       }
-      s.addText(f.noks.length ? `${f.noks.length} NOK: ${f.noks.slice(0, 2).join(' · ')}` : 'Nenhum item NOK.', { x: x0, y: 6.15, w: 6, h: 0.6, fontFace: F, fontSize: 11, color: f.noks.length ? 'B5361A' : '1F9D63', valign: 'top' });
     }
   }
   // corretivas: resumo
@@ -309,13 +322,15 @@ export async function telaBalanco(el) {
   // fim do mês (a partir do dia 20): o mês atual; senão, o mês que acabou
   let k = sessionStorage.getItem('prev-balanco-mes') || (+h.slice(8) >= 20 ? atual : mesAnt(atual));
   if (!meses.includes(k)) k = meses[0];
-  let d, fotos, slides;
-  const montar = async () => {
-    d = await dadosBalanco(k); fotos = await carregarFotos(d); slides = slidesHtml(d, fotos);
+  let d, fotos, slides, arranjo;
+  const montar = async (recalcular = true) => {
+    if (recalcular) { d = await dadosBalanco(k); fotos = await carregarFotos(d); }
+    arranjo = lerArranjo(k); slides = slidesHtml(d, fotos, arranjo);
     el.innerHTML = `<div class="pag">
       <div class="pag-topo pag-topo-acao"><div><h1 class="tit">Balanço do mês</h1><p class="sub">Preventivas feitas com fotos antes e depois, corretivas do portal SM e plano de ação · ${slides.length} slides</p></div>
         <div class="acoes-topo">
           <select class="campo" data-mes aria-label="Mês do balanço">${meses.map((x) => `<option value="${x}" ${x === k ? 'selected' : ''}>${Mes(x)}${x === atual ? ' (em andamento)' : ''}</option>`).join('')}</select>
+          ${d.feitas.some((f) => f.pares.length) ? `<button type="button" class="btn btn-sec" data-organizar>${ic('camera')} Organizar fotos</button>` : ''}
           <button type="button" class="btn btn-pri" data-apresentar>${ic('tela')} Apresentar</button>
           <button type="button" class="btn btn-sec" data-pdf>${ic('baixar')} PDF</button>
           <button type="button" class="btn btn-sec" data-pptx>${ic('baixar')} PowerPoint</button></div></div>
@@ -325,6 +340,7 @@ export async function telaBalanco(el) {
     escalar(el);
     el.querySelector('[data-mes]').onchange = (e) => { k = e.target.value; try { sessionStorage.setItem('prev-balanco-mes', k); } catch (x) { /* ok */ } el.innerHTML = esqueleto('Montando o balanço'); montar(); };
     el.querySelector('[data-apresentar]').onclick = () => apresentar(slides, 0);
+    const org = el.querySelector('[data-organizar]'); if (org) org.onclick = () => organizarFotos(d, fotos, k, () => montar(false));
     el.querySelectorAll('[data-ir]').forEach((b) => { b.onclick = () => apresentar(slides, +b.dataset.ir); });
     const ocupado = async (bt, rot, fn) => { const t = bt.innerHTML; bt.disabled = true; bt.textContent = rot;
       try { await fn(); } catch (e) { toast('Não foi possível gerar: ' + (e?.message || e), 'erro'); } finally { bt.disabled = false; bt.innerHTML = t; } };
@@ -332,9 +348,33 @@ export async function telaBalanco(el) {
       const blob = await pdfDeHtml(slides.join(''), { title: `Balanço da manutenção · ${Mes(k)}` }, { seletor: '.slide', formato: [338.67, 190.5], orientacao: 'landscape', w: 338.67, h: 190.5, escala: 1.5 });
       await salvarArquivo(`Balanço manutenção ${k}.pdf`, blob); toast('PDF gerado.'); });
     el.querySelector('[data-pptx]').onclick = (e) => ocupado(e.currentTarget, 'Gerando PowerPoint…', async () => {
-      const blob = await gerarPptx(d, fotos); await salvarArquivo(`Balanço manutenção ${k}.pptx`, blob); toast('PowerPoint gerado. Pode editar à vontade.'); });
+      const blob = await gerarPptx(d, fotos, arranjo); await salvarArquivo(`Balanço manutenção ${k}.pptx`, blob); toast('PowerPoint gerado. Pode editar à vontade.'); });
   };
   await montar();
+}
+// escolher quais partes entram no balanço e em que ordem (não mexe no relatório assinado)
+function organizarFotos(d, fotos, k, depois) {
+  const arr = lerArranjo(k);
+  const ordem = Object.fromEntries(d.feitas.filter((f) => f.pares.length).map((f) => [f.r.id, arr[f.r.id] ? [...arr[f.r.id]] : f.pares.map((_, i) => i)]));
+  const fora = (f) => f.pares.map((_, i) => i).filter((i) => !ordem[f.r.id].includes(i));
+  const mini = (u) => (u ? `<img src="${u}" alt="">` : '<i>sem foto</i>');
+  const lista = () => d.feitas.filter((f) => f.pares.length).map((f) => `<section class="org-maq"><h3>${esc(f.codigo)} <small>${esc(f.m?.modelo || '')}</small></h3>
+    <ol>${ordem[f.r.id].map((i, n) => { const p = f.pares[i]; return `<li><div class="org-ord"><button type="button" class="icone" data-mv="${f.r.id}:${n}:-1" ${n ? '' : 'disabled'} aria-label="Subir">▲</button><button type="button" class="icone" data-mv="${f.r.id}:${n}:1" ${n < ordem[f.r.id].length - 1 ? '' : 'disabled'} aria-label="Descer">▼</button></div>
+      <span class="org-fotos">${mini(fotos[p.a])}${mini(fotos[p.d])}</span><b>${esc(p.t || 'Máquina')}</b><button type="button" class="btn btn-sec btn-sm" data-tira="${f.r.id}:${i}">Não mostrar</button></li>`; }).join('')}</ol>
+    ${fora(f).length ? `<p class="org-fora">Fora do balanço: ${fora(f).map((i) => `<button type="button" class="chip" data-poe="${f.r.id}:${i}">${ic('plus')} ${esc(f.pares[i].t || 'Máquina')}</button>`).join('')}</p>` : ''}</section>`).join('');
+  abrirModal({ titulo: 'Organizar fotos do balanço', largo: true, html: `<p class="sub">Escolha quais partes de cada máquina aparecem nos slides e em que ordem (até 3 por slide). O relatório assinado da preventiva não muda.</p>
+    <div class="org" data-org>${lista()}</div><div class="f-btns"><button type="button" class="link" data-padrao>Voltar ao padrão</button><button type="button" class="btn btn-pri" data-salvar>Salvar</button></div>`,
+  onAbrir: (c, fechar) => {
+    const box = c.querySelector('[data-org]');
+    box.onclick = (e) => { const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.mv) { const [id, n, dl] = b.dataset.mv.split(':'), o = ordem[id], i = +n, j = i + +dl; [o[i], o[j]] = [o[j], o[i]]; }
+      else if (b.dataset.tira) { const [id, i] = b.dataset.tira.split(':'); ordem[id] = ordem[id].filter((x) => x !== +i); }
+      else if (b.dataset.poe) { const [id, i] = b.dataset.poe.split(':'); ordem[id].push(+i); }
+      else return;
+      box.innerHTML = lista(); };
+    c.querySelector('[data-padrao]').onclick = () => { gravarArranjo(k, {}); (fechar || (() => c.closest('.modal-fundo')?.remove()))(); depois(); };
+    c.querySelector('[data-salvar]').onclick = () => { gravarArranjo(k, ordem); (fechar || (() => c.closest('.modal-fundo')?.remove()))(); depois(); toast('Fotos organizadas.'); };
+  } });
 }
 // miniaturas: cada slide (1280 px) encolhido para a largura do cartão
 function escalar(el) {

@@ -9,7 +9,7 @@
 // =====================================================================
 import { formulario } from './dados.js';
 import qrcode from 'qrcode-generator';
-import { urlFoto } from './store.js';
+import { urlFoto, fotosDoRegistro, paresFotos } from './store.js';
 import { esc } from './ui.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -29,7 +29,7 @@ export function qrSvg(texto) {
 export const urlVerificacao = (r) => `${location.origin}/#v-${r.id}`;
 // fotos do relatório: { caminho: url } (carrega antes de montar as folhas)
 export async function carregarFotosRel(r) {
-  const paths = [...Object.values(r.respostas || {}).flatMap((v) => v.fotos || []), ...(r.fotosMaq?.antes || []), ...(r.fotosMaq?.depois || [])];
+  const paths = fotosDoRegistro(r);
   const pares = await Promise.all(paths.map((p) => urlFoto(p).then((u) => [p, u]).catch(() => [p, null])));
   return Object.fromEntries(pares.filter(([, u]) => u));
 }
@@ -57,8 +57,9 @@ export function folhasA4(r, m, fotosUrl = {}) {
   const obs = ['LIMPEZA DO TANQUE DE ÓLEO DEVE SER REALIZADA ANUALMENTE', ...achados, ...(r.obs ? r.obs.split('\n') : [])];
   while (obs.length < 4) obs.push('');
   const pag1 = ORDEM_PAPEL.slice(0, 4), pag2 = ORDEM_PAPEL.slice(4);
-  const fm = (q, rot) => (r.fotosMaq?.[q] || []).filter((p) => fotosUrl[p]).map((p, i, l) => ({ url: fotosUrl[p], leg: `${rot}${l.length > 1 ? ` (${i + 1})` : ''}` }));
-  const fotos = [...fm('antes', 'Máquina ANTES da preventiva'), ...fm('depois', 'Máquina DEPOIS da preventiva'), ...Object.entries(r.respostas).filter(([k]) => r.secoes.includes(k.split('.')[0])).flatMap(([k, v]) => (v.fotos || []).filter((p) => fotosUrl[p])
+  // pares antes/depois: cada parte da máquina numa linha (antes à esquerda, depois à direita)
+  const pares = paresFotos(r).filter((p) => p.a || p.d).flatMap((p) => [['a', 'ANTES'], ['d', 'DEPOIS']].map(([q, rot]) => ({ url: fotosUrl[p[q]] || null, leg: `${p.t || 'Máquina'} · ${rot}` })));
+  const fotos = [...pares, ...Object.entries(r.respostas).filter(([k]) => r.secoes.includes(k.split('.')[0])).flatMap(([k, v]) => (v.fotos || []).filter((p) => fotosUrl[p])
     .map((p) => ({ url: fotosUrl[p], leg: `${SECOES[k.split('.')[0]].titulo.split(' · ')[0]} ${+k.split('.')[1] + 1}${v.obs ? ' · ' + v.obs : ''}` })))];
   const grupos = []; for (let i = 0; i < fotos.length; i += 6) grupos.push(fotos.slice(i, i + 6));
   const total = 2 + grupos.length;
@@ -84,7 +85,7 @@ export function folhasA4(r, m, fotosUrl = {}) {
   </div>${rod(2)}</div>
   ${grupos.map((g, gi) => `<div class="a4"><div class="a4-in">${cab}
     <b class="fr-h">ANEXO FOTOGRÁFICO${grupos.length > 1 ? ` (${gi + 1}/${grupos.length})` : ''}</b>
-    <div class="fr-fotos">${g.map((f) => `<figure><img src="${f.url}" alt="Foto" /><figcaption>${esc(f.leg)}</figcaption></figure>`).join('')}</div>
+    <div class="fr-fotos">${g.map((f) => `<figure>${f.url ? `<img src="${f.url}" alt="Foto" />` : '<div class="fr-semfoto">sem foto</div>'}<figcaption>${esc(f.leg)}</figcaption></figure>`).join('')}</div>
   </div>${rod(3 + gi)}</div>`).join('')}`;
 }
 

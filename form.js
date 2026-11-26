@@ -8,7 +8,7 @@
 // O rascunho é salvo a cada resposta (se a tela apagar, nada se perde).
 // =====================================================================
 import { SETORES, MESES, secoesPadrao, REV_ATUAL, formulario, secoesPreenchiveis } from './dados.js';
-import { salvarRegistro, rascunhoDaProg, nomesUsados, novoId, registro as obterRegistro, recarregarRegistro, enviarPDF, baixarPDF, excluirRegistro } from './store.js';
+import { paresFotos, salvarRegistro, rascunhoDaProg, nomesUsados, novoId, registro as obterRegistro, recarregarRegistro, enviarPDF, baixarPDF, excluirRegistro } from './store.js';
 import { esc, ic, dataBR, semana, dataHoraBR, duracao, toast, abrirModal } from './ui.js';
 import { folhasA4, gerarPDF, salvarArquivo, nomeArquivo, carregarFotosRel } from './relatorio.js';
 import { botaoFoto, tirarFoto, miniaturas, carregarMiniaturas } from './fotos.js';
@@ -74,13 +74,17 @@ const blocoAssinatura = (id, rotulo) => `
     <div class="ass-pe"><p class="ass-dica">Assine com o dedo dentro do quadro</p><button type="button" class="btn btn-sec btn-sm" data-cheia-pad="${id}-pad" data-rotulo="${esc(rotulo)}">${ic('tela')} Assinar em tela cheia</button></div>
   </div>`;
 
+// partes que aparecem como sugestão nas fotos antes/depois (pode escrever outra)
+const PARTES = ['Painel elétrico', 'Unidade hidráulica', 'Conjunto de injeção', 'Placas / fechamento', 'Extração', 'Bomba / motor', 'Mangueiras e conexões', 'Forno', 'Robô', 'Thermocontrolador', 'Prensa', 'Máquina (visão geral)'];
+
 // ---------- formulário ----------
 export function telaFormulario(el, { maq, item, aoTerminar }) {
   const m = maq.maquina;
   let r = item && rascunhoDaProg(item.id);
   if (!r) r = { id: novoId(), prog: item?.id || null, codigo: m.codigo, ciclo: item?.ciclo || hoje().slice(0, 7), dataPrevista: item?.data || null,
-    inicio: Date.now(), rev: REV_ATUAL, secoes: secoesPadrao(m), respostas: {}, plano: [], obs: '', status: 'rascunho', fotosMaq: { antes: [], depois: [] } };
-  if (!r.fotosMaq) r.fotosMaq = { antes: [], depois: [] };
+    inicio: Date.now(), rev: REV_ATUAL, secoes: secoesPadrao(m), respostas: {}, plano: [], obs: '', status: 'rascunho', fotosMaq: { pares: [{ t: '', a: null, d: null }] } };
+  if (!r.fotosMaq?.pares) r.fotosMaq = { pares: paresFotos(r).length ? paresFotos(r) : [{ t: '', a: null, d: null }] };
+  const PARES = () => r.fotosMaq.pares;
   const SECOES = formulario(r.rev).secoes, ORDEM_SECOES = secoesPreenchiveis(r.rev);
   const salvar = () => salvarRegistro(r);
   const [a, mm] = r.ciclo.split('-');
@@ -161,17 +165,30 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     $('[data-add]').innerHTML = faltam.length ? `<span>Adicionar seção:</span>${faltam.map((k) => `<button type="button" class="chip" data-addsec="${k}">${ic('plus')}${esc(SECOES[k].titulo.split(' · ')[0])}</button>`).join('')}` : '';
     desenharPlano(); progresso(); carregarMiniaturas($('[data-secoes]')); desenharPasso();
   }
-  // ---------- fotos da máquina: antes de começar e depois de terminar ----------
+  // ---------- fotos antes e depois, por parte da máquina ----------
+  // ANTES (no começo): cada parte com nome e a foto antes. DEPOIS (no fim): a foto depois de cada
+  // parte, ao lado da de antes, e a ordem em que elas saem no relatório e no balanço (↑ ↓).
+  const slot = (p, q, i) => (p[q] ? miniaturas([p[q]], true) : botaoFoto(`data-fmfoto="${q}:${i}"`, q === 'a' ? 'Foto antes' : 'Foto depois'));
   function desenharFotosMaq() {
-    ['antes', 'depois'].forEach((q) => {
-      const box = $(`[data-fm="${q}"]`), ps = r.fotosMaq[q] || [];
-      box.classList.toggle('fm-ok', ps.length > 0);
-      box.innerHTML = `<div class="fm-topo"><span class="fm-tag fm-${q}">${q === 'antes' ? 'ANTES' : 'DEPOIS'}</span><div><h2>Foto da máquina ${q === 'antes' ? 'antes de começar' : 'depois de terminar'}</h2>
-        <p class="sub">${q === 'antes' ? 'Tire do mesmo lugar que vai tirar a do final: as duas aparecem lado a lado no relatório e no balanço do mês.' : 'Mesmo ângulo da foto de antes, com a máquina limpa e montada.'} Obrigatória.</p></div>
-        ${ps.length ? ic('check', 'fm-check') : ''}</div>
-        <div class="nok-fotos">${miniaturas(ps, true)}${botaoFoto(`data-fmfoto="${q}"`, ps.length ? 'Mais uma foto' : 'Tirar foto')}</div>`;
-      carregarMiniaturas(box);
-    });
+    const ps = PARES(), cheios = ps.filter((p) => p.a && p.d).length;
+    const bA = $('[data-fm="antes"]'), bD = $('[data-fm="depois"]');
+    bA.classList.toggle('fm-ok', ps.some((p) => p.a));
+    bA.innerHTML = `<div class="fm-topo"><span class="fm-tag fm-antes">ANTES</span><div><h2>Fotos antes de mexer na máquina</h2>
+        <p class="sub">Uma foto para cada parte que vai mexer (painel elétrico, unidade hidráulica, conjunto de injeção…). No fim você tira o DEPOIS de cada uma, do mesmo ângulo.</p></div></div>
+      <datalist id="fm-partes">${PARTES.map((t) => `<option value="${t}">`).join('')}</datalist>
+      <ol class="fm-pares">${ps.map((p, i) => `<li class="fm-par" data-par="${i}"><span class="fm-n">${i + 1}</span>
+        <input class="campo" list="fm-partes" data-fmt="${i}" value="${esc(p.t)}" placeholder="Parte da máquina (ex.: painel elétrico)" aria-label="Nome da parte ${i + 1}" />
+        <div class="fm-slot">${slot(p, 'a', i)}</div>
+        ${ps.length > 1 ? `<button type="button" class="icone" data-fmrm="${i}" aria-label="Tirar a parte ${i + 1}">${ic('x')}</button>` : ''}</li>`).join('')}</ol>
+      <button type="button" class="btn btn-sec" data-fmadd>${ic('plus')} Outra parte da máquina</button>`;
+    bD.classList.toggle('fm-ok', ps.length > 0 && cheios === ps.filter((p) => p.a || p.d || p.t).length && cheios > 0);
+    bD.innerHTML = `<div class="fm-topo"><span class="fm-tag fm-depois">DEPOIS</span><div><h2>Fotos depois de terminar</h2>
+        <p class="sub">Mesmo ângulo da foto de antes. A ordem daqui é a do relatório e do balanço do mês: use as setas para organizar.</p></div>${cheios ? `<b class="fm-cont">${cheios}/${ps.length}</b>` : ''}</div>
+      <ol class="fm-pares fm-pares-d">${ps.map((p, i) => `<li class="fm-par-d" data-par="${i}">
+        <div class="fm-ord"><button type="button" class="icone" data-fmmv="${i}:-1" ${i ? '' : 'disabled'} aria-label="Subir">▲</button><span>${i + 1}</span><button type="button" class="icone" data-fmmv="${i}:1" ${i < ps.length - 1 ? '' : 'disabled'} aria-label="Descer">▼</button></div>
+        <div class="fm-par-c"><b data-fmt-txt="${i}">${esc(p.t || 'Sem nome')}</b>
+          <div class="fm-lado"><figure><figcaption>ANTES</figcaption>${p.a ? miniaturas([p.a]) : '<span class="muted">sem foto</span>'}</figure><figure><figcaption>DEPOIS</figcaption><div class="fm-slot">${slot(p, 'd', i)}</div></figure></div></div></li>`).join('')}</ol>`;
+    carregarMiniaturas(bA); carregarMiniaturas(bD);
   }
   // ---------- um item por vez (celular) ----------
   let modo = (() => { try { return localStorage.getItem('prev-modo-form'); } catch { return null; } })() || (matchMedia('(max-width: 760px)').matches ? 'passo' : 'lista');
@@ -259,7 +276,10 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     else if (b.dataset.tirar) { r.secoes = r.secoes.filter((k) => k !== b.dataset.tirar); salvar(); desenharSecoes(); }
     else if (b.hasAttribute('data-addplano')) { r.plano.push({ item: '', acao: '', resp: '', prazo: '' }); desenharPlano(); }
     else if (b.dataset.rmplano) { r.plano.splice(+b.dataset.rmplano, 1); salvar(); desenharPlano(); }
-    else if (b.dataset.rmfoto && b.closest('[data-fm]')) { const q = b.closest('[data-fm]').dataset.fm; r.fotosMaq[q] = r.fotosMaq[q].filter((x) => x !== b.dataset.rmfoto); salvar(); desenharFotosMaq(); }
+    else if (b.dataset.rmfoto && b.closest('[data-fm]')) { PARES().forEach((p) => { if (p.a === b.dataset.rmfoto) p.a = null; if (p.d === b.dataset.rmfoto) p.d = null; }); salvar(); desenharFotosMaq(); }
+    else if (b.hasAttribute('data-fmadd')) { PARES().push({ t: '', a: null, d: null }); salvar(); desenharFotosMaq(); $(`[data-fmt="${PARES().length - 1}"]`)?.focus(); }
+    else if (b.dataset.fmrm) { PARES().splice(+b.dataset.fmrm, 1); salvar(); desenharFotosMaq(); }
+    else if (b.dataset.fmmv) { const [i, dlt] = b.dataset.fmmv.split(':').map(Number), ps = PARES(), j = i + dlt; if (j >= 0 && j < ps.length) { [ps[i], ps[j]] = [ps[j], ps[i]]; salvar(); desenharFotosMaq(); } }
     else if (b.dataset.rmfoto && li) { const v = r.respostas[li.dataset.k]; v.fotos = (v.fotos || []).filter((x) => x !== b.dataset.rmfoto); salvar(); desenharSecoes(); }
     else if (b.dataset.limpar) pad.limpar();
     else if (b.hasAttribute('data-concluir')) concluir();
@@ -267,9 +287,9 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
   el.addEventListener('change', async (e) => {
     const t = e.target;
     if (t.dataset.fmfoto) {
-      const q = t.dataset.fmfoto, lbl = t.closest('label'); lbl.classList.add('enviando');
+      const [q, i] = t.dataset.fmfoto.split(':'), lbl = t.closest('label'); lbl.classList.add('enviando');
       const path = await tirarFoto(t, r.id); lbl.classList.remove('enviando');
-      if (path) { r.fotosMaq[q] = [...(r.fotosMaq[q] || []), path]; salvar(); desenharFotosMaq(); }
+      if (path && PARES()[+i]) { PARES()[+i][q] = path; salvar(); desenharFotosMaq(); }
       return;
     }
     if (!t.hasAttribute('data-fotoinput')) return;
@@ -281,6 +301,7 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
   el.addEventListener('input', (e) => {
     if (e.target.type === 'file') return;
     const t = e.target;
+    if (t.dataset.fmt) { const i = +t.dataset.fmt; PARES()[i].t = t.value; const x = $(`[data-fmt-txt="${i}"]`); if (x) x.textContent = t.value || 'Sem nome'; salvar(); return; }
     if (t.dataset.f) { const k = t.closest('[data-k]').dataset.k; r.respostas[k][t.dataset.f] = t.value; if (t.dataset.f === 'acao') { const p = r.plano.find((x) => x.key === k); if (p) { p.acao = t.value; const pa = el.querySelector(`[data-j="${r.plano.indexOf(p)}"] .plano-acao`); if (pa) pa.textContent = t.value; } } }
     else if (t.dataset.p) r.plano[+t.closest('[data-j]').dataset.j][t.dataset.p] = t.value;
     else if (t.hasAttribute('data-obs')) r.obs = t.value;
@@ -296,10 +317,19 @@ export function telaFormulario(el, { maq, item, aoTerminar }) {
     const erros = [];
     const faltam = r.secoes.flatMap((k) => SECOES[k].itens.map((_, i) => `${k}.${i}`)).filter((k) => !r.respostas[k]?.v);
     if (faltam.length) erros.push(`${faltam.length} ${faltam.length === 1 ? 'item ficou' : 'itens ficaram'} sem resposta.`);
+    // parte sem nome e sem foto não conta: some na hora de assinar
+    if (PARES().length > 1) r.fotosMaq.pares = PARES().filter((p, i) => p.a || p.d || p.t.trim() || i === 0);
     const semObs = Object.entries(r.respostas).filter(([k, v]) => v.v === 'nok' && r.secoes.includes(k.split('.')[0]) && (!v.obs?.trim() || !v.acao?.trim()));
     if (semObs.length) erros.push('Todo NOK precisa dizer o que foi encontrado e a ação.');
-    const semFm = ['antes', 'depois'].filter((q) => !r.fotosMaq[q]?.length);
-    semFm.forEach((q) => erros.push(`Falta a foto da máquina ${q === 'antes' ? 'ANTES' : 'DEPOIS'} da preventiva.`));
+    // fotos: pelo menos uma parte completa; toda parte começada precisa de nome, antes e depois
+    const usados = PARES().filter((p) => p.a || p.d || p.t.trim()), semFm = [];
+    if (!usados.some((p) => p.a && p.d)) { erros.push('Falta pelo menos um par de fotos da máquina (ANTES e DEPOIS).'); semFm.push(PARES().some((p) => p.a) ? 'depois' : 'antes'); }
+    usados.forEach((p) => {
+      const n = p.t.trim() || `parte ${PARES().indexOf(p) + 1}`;
+      if (!p.t.trim()) { erros.push(`Dê um nome para a parte ${PARES().indexOf(p) + 1} das fotos.`); semFm.push('antes'); }
+      if (p.a && !p.d) { erros.push(`Falta a foto DEPOIS de: ${n}.`); semFm.push('depois'); }
+      if (!p.a && p.d) { erros.push(`Falta a foto ANTES de: ${n}.`); semFm.push('antes'); }
+    });
     if (!nome.value.trim()) erros.push('Escreva o nome do manutentor.');
     if (pad.vazio()) erros.push('Falta a assinatura do manutentor.');
     const box = $('[data-erros]');

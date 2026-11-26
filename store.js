@@ -170,7 +170,14 @@ export async function atualizarAcao(id, patch) {
 }
 
 // ---------- fotos (NOK e evidência) ----------
-export const fotosDoRegistro = (r) => [...Object.values(r.respostas || {}).flatMap((v) => v.fotos || []), ...(r.fotosMaq?.antes || []), ...(r.fotosMaq?.depois || [])];
+// fotos da máquina em pares (cada parte: título, foto antes, foto depois). Aceita o formato antigo { antes: [], depois: [] }.
+export function paresFotos(r) {
+  const f = r?.fotosMaq; if (!f) return [];
+  if (Array.isArray(f.pares)) return f.pares;
+  const n = Math.max(f.antes?.length || 0, f.depois?.length || 0);
+  return Array.from({ length: n }, (_, i) => ({ t: n > 1 ? `Foto ${i + 1}` : 'Máquina', a: f.antes?.[i] || null, d: f.depois?.[i] || null }));
+}
+export const fotosDoRegistro = (r) => [...Object.values(r.respostas || {}).flatMap((v) => v.fotos || []), ...paresFotos(r).flatMap((p) => [p.a, p.d]).filter(Boolean)];
 export async function enviarFoto(path, blob) {
   const { error } = await sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
   if (error) throw error;
