@@ -994,6 +994,43 @@ body.claro .cm2-dica { background: #fff; color: var(--text); box-shadow: 0 10px 
 .pareto-rot span { font-size: 11.5px; color: var(--muted); text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
 @keyframes cresce { from { transform: scaleY(0); } }
 @media (max-width: 700px) { .pareto { overflow-x: auto; } .pareto-area, .pareto-rot { min-width: 620px; } }
+/* Pareto clicável + painel do sistema (máquinas lado a lado) */
+button.pareto-col { all: unset; box-sizing: border-box; position: relative; padding: 0 5px; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; border-radius: 6px; }
+button.pareto-col::before { content: ''; position: absolute; inset: 0 2px; border-radius: 6px; transition: background .15s; }
+button.pareto-col:hover::before { background: rgba(255,255,255,.045); }
+button.pareto-col:focus-visible { outline: 2px solid var(--yellow); outline-offset: -2px; }
+.pareto.tem-sel .pareto-col:not(.sel) .pareto-bar { opacity: .4; }
+.pareto-col.sel .pareto-bar { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--yellow); }
+.pareto-rot button { all: unset; box-sizing: border-box; padding: 0 3px; font-size: 11.5px; color: var(--muted); text-align: center; line-height: 1.2; overflow-wrap: anywhere; cursor: pointer; }
+.pareto-rot button:hover { color: var(--text); }
+.pareto-rot button.sel { color: var(--yellow); font-weight: 700; }
+.pareto-dica { margin: 10px 0 0; font-size: 13px; color: var(--faint); }
+.sis-acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.sis-acoes .seg-tabs button { min-height: 38px; font-size: 14px; }
+.sis-rep { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 12px 0 2px; font-size: 13.5px; }
+.sis-rep-it { background: var(--panel); border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 11px; }
+.sis-rep-it b { color: var(--yellow); }
+.sis-rep-it small { color: var(--muted); margin-left: 4px; }
+.sis-cols { margin-top: 14px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.sis-col { scroll-snap-align: start; background: var(--panel); border: 1px solid var(--border-soft); border-radius: 6px; display: flex; flex-direction: column; min-width: 0; }
+.sis-col header { padding: 10px 12px 9px; border-bottom: 1px solid var(--border-soft); display: grid; gap: 3px; position: sticky; top: 0; }
+.sis-col header a { font-family: var(--font-cond); font-size: 20px; font-weight: 700; color: var(--text); text-decoration: none; }
+.sis-col header a:hover { color: var(--yellow); }
+.sis-col-n { font-size: 13.5px; color: var(--muted); } .sis-col-n b { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+.sis-col-barra { height: 5px; background: var(--panel-2); border-radius: 3px; overflow: hidden; } .sis-col-barra i { display: block; height: 100%; background: var(--danger); border-radius: 3px; }
+.sis-col header small { color: var(--muted); font-size: 12.5px; }
+.sis-col ol { list-style: none; margin: 0; padding: 6px; display: grid; gap: 6px; max-height: 440px; overflow-y: auto; align-content: start; }
+.sis-ch { background: var(--panel-2); border-radius: 5px; padding: 7px 9px 7px 10px; border-left: 3px solid var(--border-strong); }
+.sis-ch-pl { border-left-color: var(--danger); } .sis-ch-cr { border-left-color: #f0a93b; }
+.sis-ch-topo { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+.sis-ch-topo .corr-os { font-size: 15px; color: var(--text); }
+.sis-ch-topo > :last-child { margin-left: auto; white-space: nowrap; }
+.sis-ch p { margin: 3px 0 2px; font-size: 14px; line-height: 1.3; }
+.sis-ch small { color: var(--faint); font-size: 12px; }
+.sis-pl { color: #ff9c85; } body.claro .sis-pl { color: #a8321a; }
+.sis-aberto { color: #f0a93b; font-weight: 700; }
+.sis-rolar-dica { font-size: 13px; margin-top: 4px; }
+@media (max-width: 700px) { .sis-cols { grid-auto-columns: 82%; } .cm-painel-topo { flex-wrap: wrap; } }
 
 /* ---------- máquinas × meses ---------- */
 .matriz-rolar { overflow-x: auto; }

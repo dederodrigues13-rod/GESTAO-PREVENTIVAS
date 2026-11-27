@@ -99,25 +99,40 @@ export function mapaCalor(lista, sel) {
 export const nomeHorario = ([d, h]) => `${['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'][d]} às ${String(h).padStart(2, '0')}h`;
 
 // ---------- Pareto (barras + linha acumulada + marca de 80%) ----------
-export function pareto(lista, agora) {
-  const sis = {}; lista.forEach((o) => { const s = (sis[o.sistema || 'Outros / máquina'] ??= { n: 0, h: 0, pl: 0 }); s.n++; s.h += horasParada(o, agora); if (ehPL(o)) s.pl++; });
-  let l = Object.entries(sis).sort((a, b) => b[1].n - a[1].n);
+// sel = sistema clicado (abre o painel com os chamados dele); 'Demais' junta os sistemas depois do 9º
+export const DEMAIS = 'Demais';
+const nomeSis = (o) => o.sistema || 'Outros / máquina';
+function gruposPareto(lista, agora) {
+  const sis = {}; lista.forEach((o) => { const s = (sis[nomeSis(o)] ??= { n: 0, h: 0, pl: 0 }); s.n++; s.h += horasParada(o, agora); if (ehPL(o)) s.pl++; });
+  let l = Object.entries(sis).sort((a, b) => b[1].n - a[1].n), resto = [];
+  if (l.length > 10) { resto = l.slice(9).map(([n]) => n); const r = l.slice(9).reduce((a, [, v]) => ({ n: a.n + v.n, h: a.h + v.h, pl: a.pl + v.pl }), { n: 0, h: 0, pl: 0 }); l = [...l.slice(0, 9), [DEMAIS, r]]; }
+  return { l, resto };
+}
+// chamados de uma barra do Pareto (para 'Demais', os de todos os sistemas que entraram nela)
+export function chamadosDoSistema(lista, nome) {
+  if (nome !== DEMAIS) return lista.filter((o) => nomeSis(o) === nome);
+  const { resto } = gruposPareto(lista, Date.now()), r = new Set(resto);
+  return lista.filter((o) => r.has(nomeSis(o)));
+}
+export function pareto(lista, agora, sel = null) {
+  const { l } = gruposPareto(lista, agora);
   if (!l.length) return '<p class="vazio-p">Sem chamados no período.</p>';
-  if (l.length > 10) { const resto = l.slice(9).reduce((a, [, v]) => ({ n: a.n + v.n, h: a.h + v.h, pl: a.pl + v.pl }), { n: 0, h: 0, pl: 0 }); l = [...l.slice(0, 9), ['Demais', resto]]; }
   const tot = l.reduce((a, [, v]) => a + v.n, 0), max = Math.max(...l.map(([, v]) => v.n));
   let ac = 0; const it = l.map(([nome, v]) => { ac += v.n; return { nome, ...v, cum: ac / tot }; });
   const nTop = Math.min(it.length, it.filter((x) => x.cum < .8).length + 1);
   const n = it.length, pontos = it.map((x, i) => `${i * 100 + 50},${(100 - x.cum * 100).toFixed(2)}`).join(' ');
+  const temSel = it.some((x) => x.nome === sel);
   return `<p class="pareto-dest"><b>${nTop} ${nTop === 1 ? 'sistema faz' : 'sistemas fazem'} ${Math.round(it[nTop - 1].cum * 100)}%</b> dos chamados: é onde a preventiva mais rende.</p>
-    <div class="pareto" style="--n:${n}">
+    <div class="pareto ${temSel ? 'tem-sel' : ''}" style="--n:${n}">
       <div class="pareto-area">
         <i class="pareto-80"><span>80%</span></i>
         <svg viewBox="0 0 ${n * 100} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pontos}" fill="none" stroke="var(--yellow)" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>
-        ${it.map((x, i) => `<div class="pareto-col ${i < nTop ? 'pareto-dest-col' : ''}" title="${esc(x.nome)}: ${x.n} chamados · ${x.pl} parada de linha · ${hrs(x.h)} · ${Math.round(x.cum * 100)}% acumulado">
-          <span class="pareto-bar" style="height:${x.n / max * 100}%"><b>${x.n}</b></span><i class="pareto-pt" style="bottom:${x.cum * 100}%"></i></div>`).join('')}
+        ${it.map((x, i) => `<button type="button" class="pareto-col ${i < nTop ? 'pareto-dest-col' : ''} ${x.nome === sel ? 'sel' : ''}" data-sis="${esc(x.nome)}" aria-pressed="${x.nome === sel}" title="${esc(x.nome)}: ${x.n} chamados · ${x.pl} parada de linha · ${hrs(x.h)} · ${Math.round(x.cum * 100)}% acumulado · clique para ver os chamados">
+          <span class="pareto-bar" style="height:${x.n / max * 100}%"><b>${x.n}</b></span><i class="pareto-pt" style="bottom:${x.cum * 100}%"></i></button>`).join('')}
       </div>
-      <div class="pareto-rot">${it.map((x) => `<span>${esc(x.nome)}</span>`).join('')}</div>
-    </div>`;
+      <div class="pareto-rot">${it.map((x) => `<button type="button" class="${x.nome === sel ? 'sel' : ''}" data-sis="${esc(x.nome)}" tabindex="-1">${esc(x.nome)}</button>`).join('')}</div>
+    </div>
+    <p class="pareto-dica">Clique numa barra para ver os chamados daquele sistema, máquina por máquina.</p>`;
 }
 
 // ---------- máquinas × meses ----------

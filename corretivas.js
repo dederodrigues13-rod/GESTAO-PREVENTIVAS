@@ -10,7 +10,7 @@ import { corretivas, importarCorretivas, definirMaquinaCorretiva } from './store
 import { lerChamados, conferirLeitura, horasParada, fechado, FORNOS_GERAL, SEM_MAQUINA } from './corretivas-regras.js';
 import { pdfDeHtml, salvarArquivo } from './relatorio.js';
 import { esc, ic, dataBR, dataHoraBR, toast, abrirModal, contarNumeros, esqueleto } from './ui.js';
-import { janelas, noIntervalo, serie12, mttr, sparkline, cartaoKpi, mapaCalor, chamadosDoHorario, nomeHorario, pareto, matrizMaquinasMeses, relatorioMensalA4, ehPL } from './corretivas-vis.js';
+import { janelas, noIntervalo, serie12, mttr, sparkline, cartaoKpi, mapaCalor, chamadosDoHorario, nomeHorario, pareto, chamadosDoSistema, DEMAIS, matrizMaquinasMeses, relatorioMensalA4, ehPL } from './corretivas-vis.js';
 
 const APP = location.origin;
 const ORIGEM_SM = /^https:\/\/([a-z0-9-]+\.)*suporte\.com$/i;   // de onde o botão de favorito pode mandar
@@ -89,7 +89,7 @@ export async function telaCorretivas(el, { gestao } = {}) {
   let todas;
   try { await importarPendente(); todas = await corretivas(); }
   catch (e) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>Não foi possível carregar as corretivas: ${esc(e?.message || e)}</span></p></div>`; return; }
-  const st = { per: sessionStorage.getItem('prev-corr-per') || '90', setor: 'todos', ord: 'os', mes: null, calor: null };
+  const st = { per: sessionStorage.getItem('prev-corr-per') || '90', setor: 'todos', ord: 'os', mes: null, calor: null, sis: null, sisModo: 'lado' };
   const desenhar = () => {
     const h = hoje(), agora = Date.now();
     const jan = janelas(st.per, h);
@@ -162,8 +162,8 @@ export async function telaCorretivas(el, { gestao } = {}) {
         </tbody></table></div>
       </section>
 
-      <section class="bloco"><div class="bloco-topo"><h2>Sistemas que mais param · Pareto</h2><p class="sub">Barras = chamados por sistema (pelo assunto) · linha amarela = % acumulado · passe o mouse para ver tempo e parada de linha</p></div>
-        ${pareto(lista, agora)}</section>
+      <section class="bloco"><div class="bloco-topo"><h2>Sistemas que mais param · Pareto</h2><p class="sub">Barras = chamados por sistema (pelo assunto) · linha amarela = % acumulado · passe o mouse para ver tempo e parada de linha · clique para abrir</p></div>
+        ${pareto(lista, agora, st.sis)}${st.sis ? painelSistema({ nome: st.sis, lista: chamadosDoSistema(lista, st.sis), agora, modo: st.sisModo, periodo: PERIODOS.find(([k]) => k === st.per)?.[1] }) : ''}</section>
 
       <section class="bloco"><div class="bloco-topo"><h2>Máquinas × meses</h2><p class="sub">Chamados por máquina nos últimos 12 meses${st.setor === 'todos' ? '' : ' · ' + esc(SETORES[st.setor]?.nome || '')} · clique na máquina para abrir</p></div>
         ${matrizMaquinasMeses(base, h, cods, nomeMaq, slugMaq)}</section>
@@ -191,6 +191,7 @@ export async function telaCorretivas(el, { gestao } = {}) {
     el.querySelectorAll('[data-setor]').forEach((b) => { b.onclick = () => { st.setor = b.dataset.setor; st.calor = null; desenhar(); }; });
     ligarMeses(el, st, desenhar);
     ligarCalor(el, st, desenhar);
+    ligarSistema(el, st, desenhar);
     el.querySelectorAll('[data-ord]').forEach((b) => { b.onclick = () => { st.ord = b.dataset.ord; desenhar(); }; });
     el.querySelectorAll('[data-maq]').forEach((s) => { s.onchange = async () => {
       const os = +s.dataset.maq, o = todas.find((x) => x.os === os), val = s.value === o.maquina_auto ? null : s.value;
@@ -239,7 +240,7 @@ export async function telaCorretivasMaquina(el, slug, { gestao } = {}) {
   el.innerHTML = esqueleto('Carregando chamados da máquina');
   let todas; try { todas = await corretivas(); } catch (e) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>${esc(e?.message || e)}</span></p></div>`; return; }
   const m = porCodigo[cod];
-  const st = { per: 'tudo', pri: 'todas', busca: '', mostrar: 60, mes: null, calor: null };
+  const st = { per: 'tudo', pri: 'todas', busca: '', mostrar: 60, mes: null, calor: null, sis: null };
   const desenhar = () => {
     const h = hoje(), agora = Date.now();
     const jan = janelas(st.per, h);
@@ -279,8 +280,8 @@ export async function telaCorretivasMaquina(el, slug, { gestao } = {}) {
         ${st.mes ? painelMes(st.mes, lista, meses, agora) : ''}
       </section>
 
-      <section class="bloco"><div class="bloco-topo"><h2>Maiores problemas · Pareto</h2><p class="sub">Chamados por sistema (pelo assunto) · linha amarela = % acumulado</p></div>
-        ${pareto(lista, agora)}</section>
+      <section class="bloco"><div class="bloco-topo"><h2>Maiores problemas · Pareto</h2><p class="sub">Chamados por sistema (pelo assunto) · linha amarela = % acumulado · clique para abrir</p></div>
+        ${pareto(lista, agora, st.sis)}${st.sis ? painelChamados({ eyebrow: 'Sistema selecionado', titulo: st.sis === DEMAIS ? 'Demais sistemas' : st.sis, lista: chamadosDoSistema(lista, st.sis), agora, fechar: 'data-fechar-sis' }) : ''}</section>
 
       <section class="bloco"><div class="bloco-topo"><h2>Quando os chamados abrem</h2><p class="sub">Dia da semana × hora da abertura</p></div>
         ${mapaCalor(lista, st.calor)}${st.calor ? painelChamados({ eyebrow: 'Horário selecionado', titulo: nomeHorario(st.calor)[0].toUpperCase() + nomeHorario(st.calor).slice(1), lista: chamadosDoHorario(lista, ...st.calor), agora, fechar: 'data-fechar-calor' }) : ''}</section>
@@ -307,6 +308,7 @@ export async function telaCorretivasMaquina(el, slug, { gestao } = {}) {
     contarNumeros(el);
     el.querySelectorAll('[data-per]').forEach((b) => { b.onclick = () => { st.per = b.dataset.per; st.mes = null; st.calor = null; desenhar(); }; });
     ligarCalor(el, st, desenhar);
+    ligarSistema(el, st, desenhar);
     el.querySelectorAll('[data-pri]').forEach((b) => { b.onclick = () => { st.pri = b.dataset.pri; desenhar(); }; });
     ligarMeses(el, st, desenhar);
     const bus = el.querySelector('[data-busca]'); let t;
@@ -389,12 +391,15 @@ function painelChamados({ eyebrow, titulo, lista, agora, comMaquina = false, fec
     <div class="cm-painel-topo"><div><span class="eyebrow">${eyebrow}</span><h3>${esc(titulo)}</h3>
       <p class="sub">${resumo}${top.length ? ` · mais: ${top.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}` : ''}</p></div>
       <button type="button" class="btn btn-sec btn-sm" ${fechar}>${ic('x')} Fechar</button></div>
-    <div class="corr-tab-box"><table class="corr-tab corr-lista"><thead><tr><th>OM</th>${comMaquina ? '<th>Máquina</th>' : ''}<th>Assunto</th><th>Prioridade</th><th>Abertura</th><th>Fechamento</th><th>Tempo</th><th>Atendente</th></tr></thead><tbody>
+    ${tabelaChamados(doL, agora, comMaquina)}
+  </div>`;
+}
+function tabelaChamados(doL, agora, comMaquina) {
+  return `<div class="corr-tab-box"><table class="corr-tab corr-lista"><thead><tr><th>OM</th>${comMaquina ? '<th>Máquina</th>' : ''}<th>Assunto</th><th>Prioridade</th><th>Abertura</th><th>Fechamento</th><th>Tempo</th><th>Atendente</th></tr></thead><tbody>
       ${doL.map((o) => `<tr><td class="corr-os">${o.os}</td>${comMaquina ? `<td><a href="#c-${slugMaq(o.maquina)}">${esc(nomeMaq(o.maquina))}</a></td>` : ''}<td>${esc(o.assunto)}<small class="muted">${esc(o.sistema || '')}</small></td>
         <td><span class="corr-pri corr-pri-${ehPL(o) ? 'pl' : /cr[ií]tico/i.test(o.prioridade || '') ? 'cr' : 'nm'}">${esc(o.prioridade || '–')}</span></td>
         <td>${dataHoraBR(o.abertura)}</td><td>${fechado(o) ? dataHoraBR(o.ultimo_atend || o.ultima_mod) : '<span class="muted">em aberto</span>'}</td><td>${hrs(horasParada(o, agora))}</td><td>${esc(o.atendente || '–')}</td></tr>`).join('') || `<tr><td colspan="${comMaquina ? 8 : 7}" class="muted">Nenhum chamado.</td></tr>`}
-    </tbody></table></div>
-  </div>`;
+    </tbody></table></div>`;
 }
 
 // chamados agrupados por mês, do primeiro chamado até o mês atual (meses sem chamado entram com zero)
@@ -427,6 +432,54 @@ function ligarCalor(el, st, desenhar) {
     if (st.calor) el.querySelector('[data-fechar-calor]')?.closest('.cm-painel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }; });
   el.querySelectorAll('[data-fechar-calor]').forEach((b) => { b.onclick = () => { st.calor = null; const y = scrollY; desenhar(); scrollTo(0, y); }; });
+}
+
+// ---------- Pareto clicado: chamados do sistema, máquina por máquina lado a lado ----------
+const classePri = (o) => (ehPL(o) ? 'pl' : /cr[ií]tico/i.test(o.prioridade || '') ? 'cr' : 'nm');
+function painelSistema({ nome, lista, agora, modo = 'lado', periodo = '' }) {
+  const titulo = nome === DEMAIS ? 'Demais sistemas' : nome;
+  const recentes = lista.slice().sort((a, b) => String(b.abertura).localeCompare(String(a.abertura)));
+  // por máquina
+  const por = {}; recentes.forEach((o) => { const g = (por[o.maquina] ??= { c: o.maquina, l: [], h: 0, pl: 0 }); g.l.push(o); g.h += horasParada(o, agora); if (ehPL(o)) g.pl++; });
+  const maqs = Object.values(por).sort((a, b) => b.l.length - a.l.length || b.h - a.h);
+  const maxN = Math.max(1, ...maqs.map((g) => g.l.length));
+  const hTot = recentes.reduce((s2, o) => s2 + horasParada(o, agora), 0), plTot = recentes.filter(ehPL).length;
+  // assuntos que se repetem (em uma ou mais máquinas)
+  const rep = {}; recentes.forEach((o) => { const k = chaveAssunto(o.assunto); if (!k) return; const r = (rep[k] ??= { n: 0, ex: o.assunto, maq: new Set() }); r.n++; r.maq.add(o.maquina); });
+  const repL = Object.values(rep).filter((r) => r.n > 1).sort((a, b) => b.n - a.n || b.maq.size - a.maq.size).slice(0, 6);
+  const sisDemais = nome === DEMAIS ? [...new Set(recentes.map((o) => o.sistema || 'Outros / máquina'))] : [];
+  const resumo = `${recentes.length} chamados em ${maqs.length} ${maqs.length === 1 ? 'máquina' : 'máquinas'} · ${plTot} parada de linha · ${hrs(hTot)} em chamado${periodo ? ` · ${periodo.toLowerCase()}` : ''}`;
+  const cols = maqs.map((g) => `<section class="sis-col">
+      <header><a href="#c-${slugMaq(g.c)}">${esc(nomeMaq(g.c))}</a>
+        <span class="sis-col-n"><b>${g.l.length}</b> ${g.l.length === 1 ? 'chamado' : 'chamados'}</span>
+        <span class="sis-col-barra" aria-hidden="true"><i style="width:${g.l.length / maxN * 100}%"></i></span>
+        <small>${g.pl ? `<span class="sis-pl">${g.pl} parada de linha</span> · ` : ''}${hrs(g.h)} em chamado</small></header>
+      <ol>${g.l.map((o) => `<li class="sis-ch sis-ch-${classePri(o)}">
+        <div class="sis-ch-topo"><span class="corr-os">${o.os}</span><span>${dataBR(diaDe(o.abertura))}</span>${fechado(o) ? `<span class="muted">${hrs(horasParada(o, agora))}</span>` : '<span class="sis-aberto">em aberto</span>'}</div>
+        <p>${esc(o.assunto)}</p>
+        <small>${ehPL(o) ? '<b class="sis-pl">Parada de linha</b> · ' : ''}${nome === DEMAIS ? `${esc(o.sistema || 'Outros / máquina')} · ` : ''}${esc(o.atendente || 'sem atendente')}</small></li>`).join('')}</ol>
+    </section>`).join('');
+  return `<div class="cm-painel sis-painel" role="region" aria-label="Chamados do sistema ${esc(titulo)}">
+    <div class="cm-painel-topo"><div><span class="eyebrow">Sistema selecionado</span><h3>${esc(titulo)}</h3>
+      <p class="sub">${resumo}${sisDemais.length ? `<br>Inclui: ${sisDemais.map(esc).join(', ')}` : ''}</p></div>
+      <div class="sis-acoes"><div class="seg-tabs" role="group" aria-label="Como mostrar">
+        <button type="button" class="${modo === 'lado' ? 'on' : ''}" data-sis-modo="lado" aria-pressed="${modo === 'lado'}">Lado a lado</button>
+        <button type="button" class="${modo === 'lista' ? 'on' : ''}" data-sis-modo="lista" aria-pressed="${modo === 'lista'}">Lista</button></div>
+        <button type="button" class="btn btn-sec btn-sm" data-fechar-sis>${ic('x')} Fechar</button></div></div>
+    ${repL.length ? `<div class="sis-rep"><span class="muted">Mais repetidos:</span>${repL.map((r) => `<span class="sis-rep-it" title="${esc([...r.maq].map(nomeMaq).join(', '))}"><b>${r.n}×</b> ${esc(r.ex)} <small>${r.maq.size === 1 ? esc(nomeMaq([...r.maq][0])) : `${r.maq.size} máquinas`}</small></span>`).join('')}</div>` : ''}
+    ${!recentes.length ? '<p class="vazio-p">Nenhum chamado deste sistema no período.</p>'
+      : modo === 'lista' ? tabelaChamados(recentes, agora, true)
+      : `<div class="sis-cols" style="--n:${maqs.length}">${cols}</div>${maqs.length > 4 ? '<p class="sub sis-rolar-dica">Role para o lado para ver todas as máquinas.</p>' : ''}`}
+  </div>`;
+}
+function ligarSistema(el, st, desenhar) {
+  const manter = (fn) => { const y = scrollY; fn(); desenhar(); scrollTo(0, y); };
+  el.querySelectorAll('[data-sis]').forEach((b) => { b.onclick = () => {
+    manter(() => { st.sis = st.sis === b.dataset.sis ? null : b.dataset.sis; });
+    if (st.sis) el.querySelector('[data-fechar-sis]')?.closest('.cm-painel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }; });
+  el.querySelectorAll('[data-sis-modo]').forEach((b) => { b.onclick = () => manter(() => { st.sisModo = b.dataset.sisModo; }); });
+  el.querySelectorAll('[data-fechar-sis]').forEach((b) => { b.onclick = () => manter(() => { st.sis = null; }); });
 }
 
 // ---------- relatório mensal (PDF A4) ----------
