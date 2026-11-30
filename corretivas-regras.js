@@ -53,7 +53,7 @@ export function maquinaDe(solicitante, assunto, celulaVTFE = {}) {
 }
 
 // sistema da máquina pelo assunto (para o Pareto e para cruzar com as seções do formulário)
-const SISTEMAS = [
+export const SISTEMAS = [
   ['Prensa', /prensa|rizzo|estampo|rebarb/],
   ['Robô / extrator', /robo|garra|extrator\b/],
   ['Jato / granalha', /\bjato\b|granalha/],

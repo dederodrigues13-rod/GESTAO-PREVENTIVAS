@@ -6,7 +6,7 @@
 // =====================================================================
 import { MAQUINAS, porCodigo, SETORES, CELULA_VTFE } from './dados.js';
 import { itens, hoje } from './situacao.js';
-import { corretivas, importarCorretivas, definirMaquinaCorretiva } from './store.js';
+import { tratativas, corretivas, importarCorretivas, definirMaquinaCorretiva } from './store.js';
 import { lerChamados, conferirLeitura, horasParada, fechado, FORNOS_GERAL, SEM_MAQUINA } from './corretivas-regras.js';
 import { pdfDeHtml, salvarArquivo } from './relatorio.js';
 import { esc, ic, dataBR, dataHoraBR, toast, abrirModal, contarNumeros, esqueleto } from './ui.js';
@@ -86,8 +86,8 @@ function antesDepois(cods, todas, prev) {
 // ---------- tela ----------
 export async function telaCorretivas(el, { gestao } = {}) {
   el.innerHTML = esqueleto('Carregando corretivas');
-  let todas;
-  try { await importarPendente(); todas = await corretivas(); }
+  let todas, trats = [];
+  try { await importarPendente(); todas = await corretivas(); trats = await tratativas().catch(() => []); }
   catch (e) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>Não foi possível carregar as corretivas: ${esc(e?.message || e)}</span></p></div>`; return; }
   const st = { per: sessionStorage.getItem('prev-corr-per') || '90', setor: 'todos', ord: 'os', mes: null, calor: null, sis: null, sisModo: 'lado' };
   const desenhar = () => {
@@ -163,7 +163,7 @@ export async function telaCorretivas(el, { gestao } = {}) {
       </section>
 
       <section class="bloco"><div class="bloco-topo"><h2>Sistemas que mais param · Pareto</h2><p class="sub">Barras = chamados por sistema (pelo assunto) · linha amarela = % acumulado · passe o mouse para ver tempo e parada de linha · clique para abrir</p></div>
-        ${pareto(lista, agora, st.sis)}${st.sis ? painelSistema({ nome: st.sis, lista: chamadosDoSistema(lista, st.sis), agora, modo: st.sisModo, periodo: PERIODOS.find(([k]) => k === st.per)?.[1] }) : ''}</section>
+        ${pareto(lista, agora, st.sis)}${st.sis ? painelSistema({ nome: st.sis, lista: chamadosDoSistema(lista, st.sis), agora, modo: st.sisModo, periodo: PERIODOS.find(([k]) => k === st.per)?.[1], trats, gestao }) : ''}</section>
 
       <section class="bloco"><div class="bloco-topo"><h2>Máquinas × meses</h2><p class="sub">Chamados por máquina nos últimos 12 meses${st.setor === 'todos' ? '' : ' · ' + esc(SETORES[st.setor]?.nome || '')} · clique na máquina para abrir</p></div>
         ${matrizMaquinasMeses(base, h, cods, nomeMaq, slugMaq)}</section>
@@ -238,7 +238,7 @@ export async function telaCorretivasMaquina(el, slug, { gestao } = {}) {
   const cod = maqDoSlug(slug);
   if (!cod) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>Máquina não encontrada.</span></p></div>`; return; }
   el.innerHTML = esqueleto('Carregando chamados da máquina');
-  let todas; try { todas = await corretivas(); } catch (e) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>${esc(e?.message || e)}</span></p></div>`; return; }
+  let todas, trats = []; try { todas = await corretivas(); trats = await tratativas().catch(() => []); } catch (e) { el.innerHTML = `<div class="pag"><p class="aviso aviso-red">${ic('alert')}<span>${esc(e?.message || e)}</span></p></div>`; return; }
   const m = porCodigo[cod];
   const st = { per: 'tudo', pri: 'todas', busca: '', mostrar: 60, mes: null, calor: null, sis: null };
   const desenhar = () => {
@@ -282,6 +282,10 @@ export async function telaCorretivasMaquina(el, slug, { gestao } = {}) {
 
       <section class="bloco"><div class="bloco-topo"><h2>Maiores problemas · Pareto</h2><p class="sub">Chamados por sistema (pelo assunto) · linha amarela = % acumulado · clique para abrir</p></div>
         ${pareto(lista, agora, st.sis)}${st.sis ? painelChamados({ eyebrow: 'Sistema selecionado', titulo: st.sis === DEMAIS ? 'Demais sistemas' : st.sis, lista: chamadosDoSistema(lista, st.sis), agora, fechar: 'data-fechar-sis' }) : ''}</section>
+
+      <section class="bloco"><div class="bloco-topo"><h2>Tratativas desta máquina</h2><p class="sub">Problema analisado pela gestão: causa, o que foi feito e se funcionou</p>
+        ${gestao ? `<button type="button" class="btn btn-sec btn-sm" data-tratar="${esc(cod)}" data-tratar-sis="${st.sis && st.sis !== DEMAIS ? esc(st.sis) : ''}" data-tratar-os="${st.sis && st.sis !== DEMAIS ? chamadosDoSistema(lista, st.sis).map((o) => o.os).join(',') : ''}">${ic('plus')} ${st.sis && st.sis !== DEMAIS ? `Tratar problema de ${esc(st.sis.toLowerCase())}` : 'Nova tratativa'}</button>` : ''}</div>
+        ${trats.filter((t) => t.maquina === cod).map((t) => { const [n, cor] = ST_T[statusT(t)]; return `<a class="sis-trat sis-trat-l" href="#t-${t.id}"><span><small>${esc(t.sistema || 'sem sistema')} · aberta ${dataBR(diaDe(t.aberta_em))}</small>${esc(t.titulo)}</span><span class="tr-st" style="--c:${cor}">${n}</span></a>`; }).join('') || '<p class="vazio-p">Nenhuma tratativa nesta máquina.</p>'}</section>
 
       <section class="bloco"><div class="bloco-topo"><h2>Quando os chamados abrem</h2><p class="sub">Dia da semana × hora da abertura</p></div>
         ${mapaCalor(lista, st.calor)}${st.calor ? painelChamados({ eyebrow: 'Horário selecionado', titulo: nomeHorario(st.calor)[0].toUpperCase() + nomeHorario(st.calor).slice(1), lista: chamadosDoHorario(lista, ...st.calor), agora, fechar: 'data-fechar-calor' }) : ''}</section>
@@ -434,9 +438,23 @@ function ligarCalor(el, st, desenhar) {
   el.querySelectorAll('[data-fechar-calor]').forEach((b) => { b.onclick = () => { st.calor = null; const y = scrollY; desenhar(); scrollTo(0, y); }; });
 }
 
+// ---------- tratativa: botão na coluna da máquina (ou o andamento, se já existe) ----------
+const ST_T = { aberta: ['Aberta', '#ff5a36'], andamento: ['Em andamento', '#5aa2ff'], eficacia: ['Ver se funcionou', '#f0a93b'], encerrada: ['Funcionou ✓', '#4cc38a'] };
+function statusT(t) { if (t.status === 'encerrada') return 'encerrada'; const ac = (t.acoes || []).filter((a) => a.o?.trim()); return !ac.length || !ac.some((a) => a.status === 'feita') ? 'aberta' : ac.every((a) => a.status === 'feita') ? 'eficacia' : 'andamento'; }
+function blocoTratar(g, sistema, trats, gestao) {
+  if (sistema === DEMAIS || g.c === SEM_MAQUINA) return '';
+  const t = trats.find((x) => x.maquina === g.c && x.sistema === sistema);
+  if (t) { const [n, cor] = ST_T[statusT(t)]; return `<a class="sis-trat" href="#t-${t.id}"><span><small>Tratativa</small>${esc(t.titulo)}</span><span class="tr-st" style="--c:${cor}">${n}</span></a>`; }
+  return gestao ? `<button type="button" class="btn btn-sec btn-sm sis-tratar" data-tratar="${esc(g.c)}" data-tratar-sis="${esc(sistema)}" data-tratar-os="${g.l.map((o) => o.os).join(',')}">${ic('plus')} Tratar este problema</button>` : '';
+}
+async function abrirNovaTratativa(b) {
+  const { novaTratativa } = await import('./tratativas.js');
+  novaTratativa({ maquina: b.dataset.tratar, sistema: b.dataset.tratarSis || '', chamados: (b.dataset.tratarOs || '').split(',').filter(Boolean).map(Number) });
+}
+
 // ---------- Pareto clicado: chamados do sistema, máquina por máquina lado a lado ----------
 const classePri = (o) => (ehPL(o) ? 'pl' : /cr[ií]tico/i.test(o.prioridade || '') ? 'cr' : 'nm');
-function painelSistema({ nome, lista, agora, modo = 'lado', periodo = '' }) {
+function painelSistema({ nome, lista, agora, modo = 'lado', periodo = '', trats = [], gestao = false }) {
   const titulo = nome === DEMAIS ? 'Demais sistemas' : nome;
   const recentes = lista.slice().sort((a, b) => String(b.abertura).localeCompare(String(a.abertura)));
   // por máquina
@@ -453,7 +471,8 @@ function painelSistema({ nome, lista, agora, modo = 'lado', periodo = '' }) {
       <header><a href="#c-${slugMaq(g.c)}">${esc(nomeMaq(g.c))}</a>
         <span class="sis-col-n"><b>${g.l.length}</b> ${g.l.length === 1 ? 'chamado' : 'chamados'}</span>
         <span class="sis-col-barra" aria-hidden="true"><i style="width:${g.l.length / maxN * 100}%"></i></span>
-        <small>${g.pl ? `<span class="sis-pl">${g.pl} parada de linha</span> · ` : ''}${hrs(g.h)} em chamado</small></header>
+        <small>${g.pl ? `<span class="sis-pl">${g.pl} parada de linha</span> · ` : ''}${hrs(g.h)} em chamado</small>
+        ${blocoTratar(g, nome, trats, gestao)}</header>
       <ol>${g.l.map((o) => `<li class="sis-ch sis-ch-${classePri(o)}">
         <div class="sis-ch-topo"><span class="corr-os">${o.os}</span><span>${dataBR(diaDe(o.abertura))}</span>${fechado(o) ? `<span class="muted">${hrs(horasParada(o, agora))}</span>` : '<span class="sis-aberto">em aberto</span>'}</div>
         <p>${esc(o.assunto)}</p>
@@ -480,6 +499,7 @@ function ligarSistema(el, st, desenhar) {
   }; });
   el.querySelectorAll('[data-sis-modo]').forEach((b) => { b.onclick = () => manter(() => { st.sisModo = b.dataset.sisModo; }); });
   el.querySelectorAll('[data-fechar-sis]').forEach((b) => { b.onclick = () => manter(() => { st.sis = null; }); });
+  el.querySelectorAll('[data-tratar]').forEach((b) => { b.onclick = () => abrirNovaTratativa(b); });
 }
 
 // ---------- relatório mensal (PDF A4) ----------

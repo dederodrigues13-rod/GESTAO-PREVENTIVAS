@@ -236,3 +236,32 @@ export async function definirMaquinaCorretiva(os, maquina) {
   if (error) throw error;
   const c = cacheCorr?.find((x) => x.os === os); if (c) { c.maquina_manual = maquina || null; c.maquina = c.maquina_manual || c.maquina_auto; }
 }
+
+// ---------- tratativas (plano de ação de um problema das corretivas) ----------
+let cacheTrat = null;
+export async function tratativas(forcar = false) {
+  if (cacheTrat && !forcar) return cacheTrat;
+  const { data, error } = await sb.from('tratativas').select('*').order('aberta_em', { ascending: false });
+  if (error) { if (/tratativas/.test(error.message || '')) return (cacheTrat = []); throw error; }
+  return (cacheTrat = data);
+}
+// status pelo andamento: sem ação feita = aberta; alguma feita = andamento; todas feitas = falta ver se funcionou
+export function statusTratativa(t) {
+  if (t.eficacia?.eficaz === true && t.status === 'encerrada') return 'encerrada';
+  const ac = (t.acoes || []).filter((a) => a.o?.trim());
+  if (!ac.length || !ac.some((a) => a.status === 'feita')) return 'aberta';
+  return ac.every((a) => a.status === 'feita') ? 'eficacia' : 'andamento';
+}
+export async function salvarTratativa(t) {
+  const linha = { maquina: t.maquina, sistema: t.sistema || null, titulo: t.titulo || 'Sem título', descricao: t.descricao || null, chamados: t.chamados || [], causa: t.causa || null,
+    porques: t.porques || [], acoes: t.acoes || [], fotos: t.fotos || [], licao: t.licao || null, status: t.status || statusTratativa(t), eficacia: t.eficacia || null,
+    aberta_por: t.aberta_por || null, encerrada_em: t.encerrada_em || null };
+  const q = t.id ? sb.from('tratativas').update(linha).eq('id', t.id).select().single() : sb.from('tratativas').insert(linha).select().single();
+  const { data, error } = await q; if (error) throw error;
+  if (cacheTrat) { const i = cacheTrat.findIndex((x) => x.id === data.id); if (i >= 0) cacheTrat[i] = data; else cacheTrat.unshift(data); }
+  return data;
+}
+export async function excluirTratativa(id) {
+  const { error } = await sb.from('tratativas').delete().eq('id', id); if (error) throw error;
+  if (cacheTrat) cacheTrat = cacheTrat.filter((x) => x.id !== id);
+}

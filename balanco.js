@@ -8,6 +8,7 @@ import { registros, acoes, corretivas, urlFoto, paresFotos } from './store.js';
 import { porCodigo, SETORES, MESES, formulario } from './dados.js';
 import { fechado, horasParada, FORNOS_GERAL, SEM_MAQUINA } from './corretivas-regras.js';
 import { pdfDeHtml, salvarArquivo, carregar } from './relatorio.js';
+import { tratativasDoMes, JANELA_EF } from './tratativas.js';
 import { esc, ic, toast, esqueleto, dataBR, abrirModal } from './ui.js';
 
 const MES_C = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -66,8 +67,9 @@ export async function dadosBalanco(k) {
     .map(([t, n]) => ({ t: A.find((c) => normAssunto(c.assunto) === t).assunto, n, maqs: [...new Set(A.filter((c) => normAssunto(c.assunto) === t).map((c) => nomeMaq(c.maquina)))].slice(0, 3) }));
   // 6 meses de chamados (para o mini-gráfico)
   const seis = []; let x = k; for (let i = 0; i < 6; i++) { seis.unshift(x); x = mesAnt(x); }
+  const trats = await tratativasDoMes(k);
   return {
-    k, progs, feitas, naoFeitas, porSetor, proximas,
+    k, progs, feitas, naoFeitas, porSetor, proximas, trats,
     tempoMedio: feitas.length ? feitas.reduce((s, f) => s + f.dur, 0) / feitas.length : 0,
     totalNok: feitas.reduce((s, f) => s + f.noks.length, 0),
     acGeradas, acFechadas, acVencidas,
@@ -165,6 +167,22 @@ export function slidesHtml(d, fotos = {}, arranjo = {}) {
       <div><h3>Assuntos que mais se repetiram</h3>${c.assuntos.length ? `<ol class="bl-assuntos">${c.assuntos.map((x) => `<li><b>${x.n}×</b><span>${esc(x.t)}<small>${esc(x.maqs.join(', '))}</small></span></li>`).join('')}</ol>` : '<p class="bl-vazio">Nenhum assunto se repetiu.</p>'}
         <h3 class="bl-h3-esp">Chamados nos últimos 6 meses</h3><div class="bl-seis">${c.seis.map((x) => { const mx = Math.max(1, ...c.seis.map((y) => y.n)); return `<div><em>${x.n}</em><span style="height:${x.n / mx * 100}%"><i style="flex:${x.n - x.pl}"></i><i style="flex:${x.pl}" class="pl"></i></span><small ${x.k === d.k ? 'class="at"' : ''}>${MES_C[+x.k.slice(5) - 1]}</small></div>`; }).join('')}</div></div>
     </div></div>`);
+  }
+  // 7b. tratativas (problemas analisados pela gestão)
+  if (d.trats.length) {
+    const tr = d.trats, nA = tr.reduce((a, x) => a + x.nAcoes, 0), nF = tr.reduce((a, x) => a + x.nFeitas, 0), enc = tr.filter((x) => x.s === 'encerrada'), qs = enc.map((x) => x.queda).filter((q) => q != null);
+    const corS = { aberta: '#d9431f', andamento: '#2f6fd6', eficacia: '#c98a12', encerrada: '#1f9d63' };
+    for (let i = 0; i < tr.length; i += 5) {
+      S.push(`<div class="slide">${topo('CORRETIVAS · TRATATIVAS', `Problemas tratados${tr.length > 5 ? ` (${i / 5 + 1}/${Math.ceil(tr.length / 5)})` : ''}`, d.k)}<div class="bl-corpo">
+        <div class="bl-kpis">
+          <div style="--c:#2f6fd6"><span>Tratativas</span><b>${tr.length}</b><small>abertas ou mexidas no mês</small></div>
+          <div style="--c:#1f9d63"><span>Ações feitas</span><b>${nF} de ${nA}</b></div>
+          <div style="--c:#c98a12"><span>Ver se funcionou</span><b>${tr.filter((x) => x.s === 'eficacia').length}</b><small>${JANELA_EF} dias depois da última ação</small></div>
+          <div style="--c:#1f9d63"><span>Funcionaram</span><b>${enc.length}</b><small>${qs.length ? `média ${qs.reduce((a, b) => a + b, 0) / qs.length < 0 ? '▼' : '▲'} ${Math.abs(Math.round(qs.reduce((a, b) => a + b, 0) / qs.length))}% nos chamados` : ''}</small></div></div>
+        <table class="bl-tab bl-trat"><thead><tr><th>Máquina</th><th>Problema e causa</th><th>O que foi feito</th><th>Ações</th><th>Resultado</th></tr></thead><tbody>
+        ${tr.slice(i, i + 5).map((x) => `<tr><td><b>${esc(x.maquina)}</b></td><td><b>${esc(x.titulo)}</b><small>${x.causa ? 'Causa: ' + esc(x.causa) : 'causa ainda não definida'}</small></td><td>${esc(x.feito)}</td><td>${x.acoes}</td><td><b style="color:${corS[x.s]}">${esc(x.resultado)}</b></td></tr>`).join('')}</tbody></table>
+      </div></div>`);
+    }
   }
   // 8. plano de ação e próximo mês
   S.push(`<div class="slide">${topo('PLANO DE AÇÃO E PRÓXIMO MÊS', 'O que ficou e o que vem', d.k)}<div class="bl-corpo bl-2">
@@ -299,6 +317,18 @@ export async function gerarPptx(d, fotos, arranjo = {}) {
       titulo3(s, 'Chamados nos últimos 6 meses', 6.9, 4.45, 6);
       s.addChart(pp.ChartType.bar, [{ name: 'Outros', labels: c.seis.map((x) => MES_C[+x.k.slice(5) - 1]), values: c.seis.map((x) => x.n - x.pl) }, { name: 'Parada de linha', labels: c.seis.map((x) => MES_C[+x.k.slice(5) - 1]), values: c.seis.map((x) => x.pl) }],
         { x: 6.9, y: 4.8, w: 6, h: 2.1, barDir: 'col', barGrouping: 'stacked', chartColors: ['8AA0B8', 'D9431F'], showLegend: true, legendPos: 'r', legendFontSize: 9, valAxisHidden: true, valGridLine: { style: 'none' }, catAxisLabelFontSize: 10 }); }
+  }
+  // tratativas
+  for (let i = 0; i < d.trats.length; i += 5) {
+    const tr = d.trats, s = base('CORRETIVAS · TRATATIVAS', `Problemas tratados${tr.length > 5 ? ` (${i / 5 + 1}/${Math.ceil(tr.length / 5)})` : ''}`);
+    const nA = tr.reduce((a, x) => a + x.nAcoes, 0), nF = tr.reduce((a, x) => a + x.nFeitas, 0), enc = tr.filter((x) => x.s === 'encerrada'), qs = enc.map((x) => x.queda).filter((q) => q != null);
+    kpi(s, 0.5, 1.35, 2.9, 'Tratativas', tr.length, null, '2F6FD6'); kpi(s, 3.6, 1.35, 2.9, 'Ações feitas', `${nF} de ${nA}`, null, '1F9D63');
+    kpi(s, 6.7, 1.35, 2.9, 'Ver se funcionou', tr.filter((x) => x.s === 'eficacia').length, null, 'C98A12');
+    kpi(s, 9.8, 1.35, 3.0, 'Funcionaram', enc.length, qs.length ? { t: `média ${qs.reduce((a, b) => a + b, 0) / qs.length < 0 ? '▼' : '▲'} ${Math.abs(Math.round(qs.reduce((a, b) => a + b, 0) / qs.length))}%`, c: '1F9D63' } : null, '1F9D63');
+    const corS = { aberta: 'D9431F', andamento: '2F6FD6', eficacia: 'C98A12', encerrada: '1F9D63' };
+    const cab = ['Máquina', 'Problema e causa', 'O que foi feito', 'Ações', 'Resultado'].map((t) => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: '2B3138' } } }));
+    s.addTable([cab, ...tr.slice(i, i + 5).map((x) => [{ text: x.maquina, options: { bold: true } }, { text: [{ text: x.titulo, options: { bold: true, breakLine: true } }, { text: x.causa ? 'Causa: ' + x.causa : 'causa ainda não definida', options: { color: CINZA, fontSize: 10 } }] }, x.feito, x.acoes, { text: x.resultado, options: { bold: true, color: corS[x.s] } }])],
+      { x: 0.5, y: 2.95, w: 12.3, colW: [1.3, 4.0, 4.2, 0.8, 2.0], fontFace: F, fontSize: 11.5, border: { type: 'solid', color: 'E3E6EA', pt: 1 }, valign: 'top', autoPage: false });
   }
   // plano de ação e próximo mês
   { const s = base('PLANO DE AÇÃO E PRÓXIMO MÊS', 'O que ficou e o que vem');
